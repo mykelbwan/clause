@@ -1,0 +1,16 @@
+.git
+.gitignore
+**/node_modules
+**/dist
+**/build
+**/.svelte-kit
+**/target
+**/test-results
+**/playwright-report
+.env
+.env.*
+*.log
+clause_abi_3_contract_workbench.html
+AGENT.md
+AGENT-V2.md
+README.md

@@ -1,0 +1,32 @@
+services:
+  clause:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: clause:local
+    container_name: clause
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      CLAUSE_STATIC_DIR: /app/apps/web/build
+      CLAUSE_MAX_CONCURRENT_JOBS: "2"
+      CLAUSE_MAX_Z3_JOBS: "1"
+      # Optional comma-separated allowlist for split deployments (e.g. Cloudflare Pages)
+      # CLAUSE_CORS_ORIGIN: "https://your-app.pages.dev"
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3

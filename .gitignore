@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+.svelte-kit/
+coverage/
+test-results/
+playwright-report/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+
+
+AGENT.md
+clause_abi_3_contract_workbench.html
