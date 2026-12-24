@@ -12,7 +12,7 @@
     type Instruction,
     type SecurityAuditReport
   } from '@clause/abi3';
-  import { onMount } from 'svelte';
+  import { onMount, type Component } from 'svelte';
   import {
     checkApiHealth,
     compileContract,
@@ -416,6 +416,242 @@
   let auditSourceLabel = $state('');
   let auditOpening = $state<DecodedOpening | null>(null);
 
+  type LazyAiTaskKind =
+    | 'draft_or_edit'
+    | 'explain_error_or_z3'
+    | 'audit_contract'
+    | 'qa'
+    | 'explain_opening';
+
+  interface LazyAiDrawerProps {
+    open: boolean;
+    fileName?: string;
+    source?: string;
+    params?: Record<string, string | boolean>;
+    paramKinds?: Record<string, 'u64' | 'address'>;
+    diagnostics?: ApiDiagnostic[];
+    z3Result?: {
+      status: string;
+      summary: string;
+      counterexample?: Record<string, string> | null;
+      rawModel?: string | null;
+      query1?: string;
+      query2?: string;
+    } | null;
+    auditFindings?: Array<{
+      id: string;
+      category: string;
+      title: string;
+      status: 'PASS' | 'WARN' | 'FAIL';
+      summary: string;
+      detail: string;
+    }>;
+    initialTask?: LazyAiTaskKind;
+    initialPrompt?: string;
+    launchSeq?: number;
+    onclose: () => void;
+    onApplyPatch?: (payload: {
+      source: string | null;
+      paramsPatch: Record<string, string> | null;
+    }) => void;
+    onRevertPatch?: (payload: {
+      source: string;
+      params: Record<string, string | boolean>;
+    }) => void;
+  }
+
+  let aiDrawerOpen = $state(false);
+  let aiDrawerLoading = $state(false);
+  let aiDrawerError = $state<string | null>(null);
+  let AiDrawerComponent = $state<Component<LazyAiDrawerProps> | null>(null);
+  let aiInitialTask = $state<LazyAiTaskKind | undefined>(undefined);
+  let aiInitialPrompt = $state<string | undefined>(undefined);
+  let aiLaunchSeq = $state(0);
+  let aiLastAppliedFileId = $state<string | null>(null);
+
+  const activeParamKinds = $derived.by(() => {
+    const kinds: Record<string, 'u64' | 'address'> = {};
+    for (const def of template.paramDefs) {
+      if (def.type === 'u64' || def.type === 'address') {
+        kinds[def.name] = def.type;
+      }
+    }
+    return kinds;
+  });
+
+  const aiZ3Context = $derived.by(() => {
+    if (!verifyResult) return null;
+    if (verifyResult.ok) {
+      return {
+        status: verifyResult.verdict,
+        summary:
+          verifyResult.verdict === 'Verified'
+            ? `Z3 proved Query 1 feasible (sat) and postconditions hold (unsat) in ${verifyResult.durationMs}ms.`
+            : verifyResult.verdict === 'Counterexample'
+              ? `Z3 found a counterexample violating a postcondition in ${verifyResult.durationMs}ms.`
+              : 'Z3 Query 1 is infeasible (unsat); no valid execution path exists.',
+        counterexample: verifyResult.counterexample,
+        rawModel: verifyResult.rawModel,
+        query1: verifyResult.query1,
+        query2: verifyResult.query2
+      };
+    }
+    return {
+      status: 'Error',
+      summary: verifyResult.error
+    };
+  });
+
+  const aiAuditFindings = $derived.by(() => {
+    if (!aiDrawerOpen) return [];
+    const target = runSecurityAudit(activeOpening);
+    return target.findings.map((f) => ({
+      id: f.id,
+      category: f.category,
+      title: f.title,
+      status: f.status,
+      summary: f.summary,
+      detail: f.detail
+    }));
+  });
+
+  async function ensureAiDrawerLoaded() {
+    if (AiDrawerComponent || aiDrawerLoading) return;
+    aiDrawerLoading = true;
+    aiDrawerError = null;
+    try {
+      const mod = await import('$lib/components/ai/AiDrawer.svelte');
+      AiDrawerComponent = mod.default as Component<LazyAiDrawerProps>;
+    } catch (err) {
+      aiDrawerError = err instanceof Error ? err.message : 'Failed to load AI Assistant bundle.';
+      showToast('Failed to load AI Assistant');
+    } finally {
+      aiDrawerLoading = false;
+    }
+  }
+
+  function toggleAiDrawer() {
+    if (aiDrawerOpen) {
+      aiDrawerOpen = false;
+      return;
+    }
+    aiDrawerOpen = true;
+    void ensureAiDrawerLoaded();
+  }
+
+  function openAiWithContext(payload: { task: 'explain_error_or_z3'; prompt: string }) {
+    aiInitialTask = payload.task;
+    aiInitialPrompt = payload.prompt;
+    aiLaunchSeq += 1;
+    aiDrawerOpen = true;
+    void ensureAiDrawerLoaded();
+  }
+
+  function handleApplyAiPatch(payload: {
+    source: string | null;
+    paramsPatch: Record<string, string> | null;
+  }) {
+    aiLastAppliedFileId = sharedSnapshotActive ? null : workspace.activeFileId;
+    let nextSource = source;
+    let nextParams: Record<string, string | boolean> = params;
+
+    if (payload.source !== null) {
+      nextSource = payload.source;
+      source = nextSource;
+      bugInjected = nextSource === template.buggySource;
+      diagnostics = [];
+      verifyResult = null;
+      compiledSource = null;
+    }
+
+    if (payload.paramsPatch !== null) {
+      nextParams = { ...params, ...payload.paramsPatch };
+      params = nextParams;
+    }
+
+    if (!sharedSnapshotActive) {
+      const active = workspace.files.find((f) => f.id === workspace.activeFileId);
+      if (active) {
+        const now = new Date().toISOString();
+        saveWs({
+          ...workspace,
+          files:
+            payload.source !== null
+              ? workspace.files.map((f) =>
+                  f.id === active.id ? { ...f, source: nextSource, updatedAt: now } : f
+                )
+              : workspace.files,
+          profiles:
+            payload.paramsPatch !== null
+              ? workspace.profiles.map((p) =>
+                  p.id === active.activeProfileId
+                    ? { ...p, params: { ...p.params, ...payload.paramsPatch }, updatedAt: now }
+                    : p
+                )
+              : workspace.profiles
+        });
+      }
+    }
+
+    showToast('Applied AI patch — run Compile & Verify to re-check');
+  }
+
+  function handleRevertAiPatch(payload: {
+    source: string;
+    params: Record<string, string | boolean>;
+  }) {
+    if (
+      !sharedSnapshotActive &&
+      aiLastAppliedFileId &&
+      aiLastAppliedFileId !== workspace.activeFileId
+    ) {
+      const target = workspace.files.find((f) => f.id === aiLastAppliedFileId);
+      if (target) {
+        const now = new Date().toISOString();
+        saveWs({
+          ...workspace,
+          files: workspace.files.map((f) =>
+            f.id === target.id ? { ...f, source: payload.source, updatedAt: now } : f
+          ),
+          profiles: workspace.profiles.map((p) =>
+            p.id === target.activeProfileId
+              ? { ...p, params: { ...payload.params }, updatedAt: now }
+              : p
+          )
+        });
+        showToast(`Reverted AI patch in ${target.name}`);
+        return;
+      }
+    }
+
+    source = payload.source;
+    params = { ...payload.params };
+    bugInjected = payload.source === template.buggySource;
+    diagnostics = [];
+    verifyResult = null;
+    compiledSource = null;
+
+    if (!sharedSnapshotActive) {
+      const active = workspace.files.find((f) => f.id === workspace.activeFileId);
+      if (active) {
+        const now = new Date().toISOString();
+        saveWs({
+          ...workspace,
+          files: workspace.files.map((f) =>
+            f.id === active.id ? { ...f, source: payload.source, updatedAt: now } : f
+          ),
+          profiles: workspace.profiles.map((p) =>
+            p.id === active.activeProfileId
+              ? { ...p, params: { ...payload.params }, updatedAt: now }
+              : p
+          )
+        });
+      }
+    }
+
+    showToast('Reverted AI patch');
+  }
+
   function openSecurityAudit(targetOpening: DecodedOpening, label: string) {
     auditReport = runSecurityAudit(targetOpening);
     auditSourceLabel = label;
@@ -521,12 +757,14 @@
     {apiMode}
     {rpcConnected}
     {rpcUrl}
+    aiOpen={aiDrawerOpen}
     onselectpreset={selectPreset}
     oncompile={runCompileAndVerify}
     onshare={sharePermalink}
     onopenexport={() => (activeTab = 'export')}
     onopenapipopover={() => (apiPopoverOpen = true)}
     onopenworkspace={() => (mobileWorkspaceOpen = true)}
+    onopenai={toggleAiDrawer}
     ontryattack={() => {
       debuggerOpening = activeOpening;
       debuggerSourceLabel = template.filename;
@@ -617,6 +855,7 @@
             }}
             onsendtodecompiler={sendToDecompiler}
             onrunaudit={() => openSecurityAudit(activeOpening, template.filename)}
+            onaskai={openAiWithContext}
             oncompile={runCompileAndVerify}
           />
         </div>
@@ -769,6 +1008,74 @@
     onclose={() => (auditOpen = false)}
     onopendebugger={openAuditCaseInDebugger}
   />
+
+  {#if AiDrawerComponent}
+    <AiDrawerComponent
+      open={aiDrawerOpen}
+      fileName={displayFilename}
+      {source}
+      {params}
+      paramKinds={activeParamKinds}
+      {diagnostics}
+      z3Result={aiZ3Context}
+      auditFindings={aiAuditFindings}
+      initialTask={aiInitialTask}
+      initialPrompt={aiInitialPrompt}
+      launchSeq={aiLaunchSeq}
+      onclose={() => (aiDrawerOpen = false)}
+      onApplyPatch={handleApplyAiPatch}
+      onRevertPatch={handleRevertAiPatch}
+    />
+  {:else if aiDrawerOpen}
+    <div
+      class="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Loading AI Assistant"
+      onclick={(e) => {
+        if (e.target === e.currentTarget) aiDrawerOpen = false;
+      }}
+      onkeydown={(e) => {
+        if (e.key === 'Escape') aiDrawerOpen = false;
+      }}
+      tabindex="-1"
+    >
+      <div
+        data-testid="ai-drawer-loading"
+        class="clause-card w-full max-w-xl h-full bg-panel border-l border-hairlineHover shadow-[0_0_60px_rgba(0,0,0,0.65)] flex flex-col overflow-hidden"
+      >
+        <div class="shrink-0 px-4 py-3 bg-elevated border-b border-hairline flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold text-[#F3F4F6]">AI Assistant</h2>
+          <button
+            type="button"
+            onclick={() => (aiDrawerOpen = false)}
+            class="px-2 py-1 rounded text-xs font-mono text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-obsidian border border-transparent hover:border-hairline transition cursor-pointer"
+          >
+            Close ✕
+          </button>
+        </div>
+        <div class="flex-1 flex items-center justify-center p-6">
+          {#if aiDrawerError}
+            <div class="rounded-md border border-crimsonErr/40 bg-crimsonErr/10 px-4 py-3 text-xs font-mono text-[#FCA5A5] max-w-sm text-center space-y-2">
+              <div>{aiDrawerError}</div>
+              <button
+                type="button"
+                onclick={() => void ensureAiDrawerLoaded()}
+                class="clause-btn-secondary px-2.5 py-1 rounded bg-obsidian border border-hairline text-[#F1F5F9] cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          {:else}
+            <div class="flex items-center gap-2.5 text-xs font-mono text-[#94A3B8]">
+              <span class="w-3.5 h-3.5 rounded-full border-2 border-amberAccent/30 border-t-amberAccent animate-spin"></span>
+              <span>Loading AI Assistant…</span>
+            </div>
+          {/if}
+        </div>
+      </div>
+    </div>
+  {/if}
 
   {#if toast}
     <div

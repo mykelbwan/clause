@@ -673,31 +673,41 @@ describe('runVerifiedAiTurn', () => {
 });
 
 describe('createDefaultVerifyAdapter', () => {
-  it('calls /api/verify with canonical decimal-string params, forwards abort, and classifies verified', async () => {
+  it('calls /api/verify then /api/compile with canonical decimal-string params, forwards abort, and classifies verified with compiledContract', async () => {
     const controller = new AbortController();
-    let capturedUrl = '';
-    let capturedBody = '';
-    let capturedSignal: AbortSignal | undefined;
+    const calls: Array<{ url: string; body: string; signal: AbortSignal | undefined }> = [];
+    const expectedDef = definitionFromOpening(getTemplateById('budget').defaultOpening);
 
     const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      capturedUrl = String(url);
-      capturedBody = String(init?.body ?? '');
-      capturedSignal = init?.signal ?? undefined;
-      expect(capturedSignal).toBeInstanceOf(AbortSignal);
-      expect(capturedSignal?.aborted).toBe(false);
+      const urlStr = String(url);
+      const signal = init?.signal ?? undefined;
+      calls.push({ url: urlStr, body: String(init?.body ?? ''), signal });
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signal?.aborted).toBe(false);
+
+      if (urlStr.endsWith('/api/verify')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            feasible: true,
+            verified: true,
+            verdict: 'Verified',
+            query1: 'sat',
+            query2: 'unsat',
+            counterexample: null,
+            rawModel: null,
+            smt: '(check-sat)',
+            durationMs: 42,
+            rawOutput: 'sat\nunsat'
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
       return new Response(
         JSON.stringify({
           ok: true,
-          feasible: true,
-          verified: true,
-          verdict: 'Verified',
-          query1: 'sat',
-          query2: 'unsat',
-          counterexample: null,
-          rawModel: null,
-          smt: '(check-sat)',
-          durationMs: 42,
-          rawOutput: 'sat\nunsat'
+          definition: expectedDef
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
@@ -713,18 +723,123 @@ describe('createDefaultVerifyAdapter', () => {
       signal: controller.signal
     });
 
-    expect(capturedUrl).toBe('http://127.0.0.1:8787/api/verify');
-    expect(JSON.parse(capturedBody)).toEqual({
-      source: UPDATED_SOURCE,
-      params: { max_fee: '18446744073709551615', deadline_height: '500' }
-    });
-    expect(capturedSignal).toBeInstanceOf(AbortSignal);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.url).toBe('http://127.0.0.1:8787/api/verify');
+    expect(calls[1]?.url).toBe('http://127.0.0.1:8787/api/compile');
+    for (const c of calls) {
+      expect(JSON.parse(c.body)).toEqual({
+        source: UPDATED_SOURCE,
+        params: { max_fee: '18446744073709551615', deadline_height: '500' }
+      });
+      expect(c.signal).toBeInstanceOf(AbortSignal);
+    }
 
     expect(res.reachable).toBe(true);
     expect(res.compileOk).toBe(true);
     expect(res.z3Proved).toBe(true);
     expect(res.z3Status).toBe('proved');
     expect(res.z3Counterexample).toBeNull();
+    expect(res.compiledContract).toEqual(expectedDef);
+
+    const audit = createDefaultAuditAdapter();
+    const findings = await audit(res.compiledContract);
+    expect(findings.length).toBeGreaterThan(0);
+  });
+
+  it('falls back gracefully when /api/compile fails without breaking verification', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith('/api/verify')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            feasible: true,
+            verified: true,
+            verdict: 'Verified',
+            query1: 'sat',
+            query2: 'unsat',
+            counterexample: null,
+            rawModel: null,
+            smt: '(check-sat)',
+            durationMs: 12,
+            rawOutput: 'sat\nunsat'
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new TypeError('compile unavailable');
+    }) as unknown as typeof fetch;
+
+    const adapter = createDefaultVerifyAdapter({ fetchImpl, baseUrl: '' });
+    const res = await adapter({ source: UPDATED_SOURCE, params: {} });
+
+    expect(res.reachable).toBe(true);
+    expect(res.compileOk).toBe(true);
+    expect(res.z3Proved).toBe(true);
+    expect(res.z3Status).toBe('proved');
+    expect(res.compiledContract).toBeUndefined();
+  });
+
+  it('skips /api/compile when /api/verify already provides definition', async () => {
+    const expectedDef = definitionFromOpening(getTemplateById('budget').defaultOpening);
+    const fetchImpl = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          feasible: true,
+          verified: true,
+          verdict: 'Verified',
+          query1: 'sat',
+          query2: 'unsat',
+          counterexample: null,
+          rawModel: null,
+          smt: '(check-sat)',
+          durationMs: 10,
+          rawOutput: 'sat\nunsat',
+          definition: expectedDef
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    ) as unknown as typeof fetch;
+
+    const adapter = createDefaultVerifyAdapter({ fetchImpl, baseUrl: '' });
+    const res = await adapter({ source: UPDATED_SOURCE, params: {} });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(res.compiledContract).toEqual(expectedDef);
+  });
+
+  it('propagates caller abort during /api/compile fallback as AbortError', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith('/api/verify')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            feasible: true,
+            verified: true,
+            verdict: 'Verified',
+            query1: 'sat',
+            query2: 'unsat',
+            counterexample: null,
+            rawModel: null,
+            smt: '(check-sat)',
+            durationMs: 10,
+            rawOutput: 'sat\nunsat'
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      controller.abort();
+      if (init?.signal?.aborted) {
+        throw makeAbortError();
+      }
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const adapter = createDefaultVerifyAdapter({ fetchImpl, baseUrl: '' });
+    await expect(
+      adapter({ source: UPDATED_SOURCE, params: {}, signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('classifies counterexample responses cleanly', async () => {

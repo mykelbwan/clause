@@ -10,12 +10,14 @@
     apiMode: 'online' | 'offline';
     rpcConnected: boolean;
     rpcUrl: string;
+    aiOpen?: boolean;
     onselectpreset: (id: string) => void;
     oncompile: () => void;
     onshare: () => void;
     onopenexport: () => void;
     onopenapipopover: () => void;
     onopenworkspace?: () => void;
+    onopenai?: () => void;
     ontryattack: () => void;
   }
 
@@ -28,12 +30,14 @@
     apiMode,
     rpcConnected,
     rpcUrl,
+    aiOpen = false,
     onselectpreset,
     oncompile,
     onshare,
     onopenexport,
     onopenapipopover,
     onopenworkspace,
+    onopenai,
     ontryattack
   }: Props = $props();
 
@@ -183,6 +187,23 @@
       </svg>
       <span>Share</span>
     </button>
+
+    <!-- Optional BYOK AI Assistant Drawer Toggle -->
+    {#if onopenai}
+      <button
+        id="btn-ai-toggle"
+        data-testid="btn-ai-toggle"
+        type="button"
+        onclick={onopenai}
+        aria-pressed={aiOpen}
+        title="Optional BYOK AI Assistant (loaded on demand)"
+        class="clause-btn-secondary inline-flex items-center px-2 xl:px-2.5 py-1.5 rounded-md text-[10.5px] xl:text-[11px] font-mono border cursor-pointer shrink-0 min-h-[34px] sm:min-h-0 {aiOpen
+          ? 'bg-amberAccent/15 text-amberAccent border-amberAccent/45'
+          : 'bg-obsidian hover:bg-elevated text-[#94A3B8] hover:text-[#E2E8F0] border-hairline hover:border-hairlineHover'}"
+      >
+        <span>AI</span>
+      </button>
+    {/if}
 
     <!-- Compiler API URL & Privacy Popover Trigger -->
     <button

@@ -267,8 +267,105 @@ function offlineResult(message: string): VerifyCandidateResult {
   };
 }
 
+type PostJsonOutcome =
+  | { kind: 'response'; res: Response }
+  | { kind: 'timeout' }
+  | { kind: 'network'; detail: string };
+
+async function postJsonWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  body: string,
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number
+): Promise<PostJsonOutcome> {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+  if (callerSignal) {
+    callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  try {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      signal: controller.signal
+    });
+    return { kind: 'response', res };
+  } catch (err) {
+    if (callerSignal?.aborted) {
+      throw err instanceof Error && err.name === 'AbortError' ? err : createAbortError();
+    }
+    if (timedOut) {
+      return { kind: 'timeout' };
+    }
+    if (isAbortError(err)) {
+      throw err;
+    }
+    const detail = err instanceof Error && err.message ? `: ${err.message}` : '';
+    return { kind: 'network', detail };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+async function fetchCompiledContractFallback(
+  fetchImpl: typeof fetch,
+  base: string,
+  body: string,
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number
+): Promise<unknown> {
+  const outcome = await postJsonWithTimeout(
+    fetchImpl,
+    `${base}/api/compile`,
+    body,
+    callerSignal,
+    timeoutMs
+  );
+  if (outcome.kind !== 'response' || !outcome.res.ok) {
+    return undefined;
+  }
+  try {
+    const data = (await outcome.res.json()) as {
+      ok?: boolean;
+      definition?: unknown;
+      opening_hex?: unknown;
+    };
+    if (!data || typeof data !== 'object' || data.ok !== true) {
+      return undefined;
+    }
+    if (data.definition !== undefined && data.definition !== null) {
+      return data.definition;
+    }
+    if (typeof data.opening_hex === 'string' && data.opening_hex.length > 0) {
+      return data.opening_hex;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Default production verify adapter calling Clause's `/api/verify` endpoint.
+ * When `/api/verify` succeeds without returning a compiled definition, it also
+ * calls `/api/compile` (with graceful fallback on failure) so `runSecurityAudit`
+ * can inspect real compiled findings.
  * Forwards caller `AbortSignal` and classifies unreachable / network / 5xx responses
  * cleanly as `{ reachable: false, z3Status: 'offline', ... }`.
  */
@@ -289,52 +386,19 @@ export function createDefaultVerifyAdapter(
     const base = (options.baseUrl ?? getApiBaseUrl()).replace(/\/+$/, '');
     const url = `${base}/api/verify`;
     const canonicalParams: Record<string, string> = { ...input.params };
+    const body = JSON.stringify({
+      source: input.source,
+      params: canonicalParams
+    });
 
-    const controller = new AbortController();
-    let timedOut = false;
-
-    const onCallerAbort = () => {
-      controller.abort(input.signal?.reason);
-    };
-    if (input.signal) {
-      input.signal.addEventListener('abort', onCallerAbort, { once: true });
+    const outcome = await postJsonWithTimeout(fetchImpl, url, body, input.signal, timeoutMs);
+    if (outcome.kind === 'timeout') {
+      return offlineResult('Verification API request timed out.');
     }
-
-    const timer =
-      timeoutMs > 0
-        ? setTimeout(() => {
-            timedOut = true;
-            controller.abort();
-          }, timeoutMs)
-        : null;
-
-    let res: Response;
-    try {
-      res = await fetchImpl(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          source: input.source,
-          params: canonicalParams
-        }),
-        signal: controller.signal
-      });
-    } catch (err) {
-      if (input.signal?.aborted) {
-        throw err instanceof Error && err.name === 'AbortError' ? err : createAbortError();
-      }
-      if (timedOut) {
-        return offlineResult('Verification API request timed out.');
-      }
-      if (isAbortError(err)) {
-        throw err;
-      }
-      const detail = err instanceof Error && err.message ? `: ${err.message}` : '';
-      return offlineResult(`Verification API is unreachable${detail}`);
-    } finally {
-      if (timer !== null) clearTimeout(timer);
-      if (input.signal) input.signal.removeEventListener('abort', onCallerAbort);
+    if (outcome.kind === 'network') {
+      return offlineResult(`Verification API is unreachable${outcome.detail}`);
     }
+    const res = outcome.res;
 
     if (res.status >= 500) {
       return offlineResult(`Verification API error (HTTP ${res.status}).`);
@@ -352,7 +416,16 @@ export function createDefaultVerifyAdapter(
     }
 
     if (payload.ok) {
-      const compiledContract = payload.definition;
+      let compiledContract: unknown = payload.definition;
+      if (compiledContract === undefined) {
+        compiledContract = await fetchCompiledContractFallback(
+          fetchImpl,
+          base,
+          body,
+          input.signal,
+          timeoutMs
+        );
+      }
       const contractField =
         compiledContract !== undefined ? { compiledContract } : {};
 
