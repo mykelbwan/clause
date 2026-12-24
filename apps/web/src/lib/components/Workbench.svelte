@@ -35,6 +35,7 @@
     onopenindebugger: () => void;
     onsendtodecompiler?: (openingHex: string) => void;
     onrunaudit?: () => void;
+    onaskai?: (payload: { task: 'explain_error_or_z3'; prompt: string }) => void;
     oncompile: () => void;
   }
 
@@ -59,6 +60,7 @@
     onopenindebugger,
     onsendtodecompiler,
     onrunaudit,
+    onaskai,
     oncompile
   }: Props = $props();
 
@@ -310,13 +312,34 @@
         {#if effectiveDiagnostics.length > 0}
           <div
             data-testid="editor-diagnostics-panel"
-            class="shrink-0 bg-crimsonErr/10 border-t border-crimsonErr/30 px-3 py-2 max-h-24 overflow-auto"
+            class="shrink-0 bg-crimsonErr/10 border-t border-crimsonErr/30 px-3 py-2 max-h-24 overflow-auto flex items-start justify-between gap-2"
           >
-            {#each effectiveDiagnostics as diag}
-              <div class="text-[11px] font-mono text-crimsonErr">
-                {#if diag.line !== null}{`L${diag.line}${diag.column !== null ? `:${diag.column}` : ''}: `}{/if}{diag.message}
-              </div>
-            {/each}
+            <div class="min-w-0 space-y-0.5">
+              {#each effectiveDiagnostics as diag}
+                <div class="text-[11px] font-mono text-crimsonErr">
+                  {#if diag.line !== null}{`L${diag.line}${diag.column !== null ? `:${diag.column}` : ''}: `}{/if}{diag.message}
+                </div>
+              {/each}
+            </div>
+            {#if onaskai}
+              <button
+                type="button"
+                data-testid="btn-diag-fix-ai"
+                onclick={() =>
+                  onaskai({
+                    task: 'explain_error_or_z3',
+                    prompt:
+                      diagnostics.length > 0
+                        ? 'Explain these compiler diagnostics and propose a minimal fix.'
+                        : `Explain these diagnostics and propose a minimal fix:\n${effectiveDiagnostics
+                            .map((d) => `${d.line !== null ? `L${d.line}${d.column !== null ? `:${d.column}` : ''}: ` : ''}${d.message}`)
+                            .join('\n')}`
+                  })}
+                class="shrink-0 text-[10.5px] font-mono text-amberAccent/90 hover:text-amber-300 transition cursor-pointer whitespace-nowrap"
+              >
+                Fix with AI →
+              </button>
+            {/if}
           </div>
         {/if}
       </div>
@@ -648,8 +671,23 @@
 
               {#if verifyResult.verdict === 'Counterexample'}
                 <div data-testid="z3-counterexample-box" class="clause-card p-2.5 rounded-md bg-crimsonErr/10 border border-crimsonErr/35 space-y-1.5">
-                  <div class="flex items-center justify-between">
+                  <div class="flex items-center justify-between gap-2">
                     <span class="font-mono text-[11px] font-semibold text-crimsonErr tabular">COUNTEREXAMPLE MODEL FOUND ({verifyResult.durationMs}ms)</span>
+                    {#if onaskai}
+                      <button
+                        type="button"
+                        data-testid="btn-z3-ask-ai"
+                        onclick={() =>
+                          onaskai({
+                            task: 'explain_error_or_z3',
+                            prompt:
+                              'Explain this Z3 counterexample model and propose a minimal fix that restores the postcondition invariant.'
+                          })}
+                        class="shrink-0 text-[10.5px] font-mono text-amberAccent/90 hover:text-amber-300 transition cursor-pointer whitespace-nowrap"
+                      >
+                        Ask AI →
+                      </button>
+                    {/if}
                   </div>
                   {#if verifyResult.counterexample && Object.keys(verifyResult.counterexample).length > 0}
                     <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 font-mono text-[10.5px] tabular">

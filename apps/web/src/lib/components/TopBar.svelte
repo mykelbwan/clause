@@ -10,12 +10,14 @@
     apiMode: 'online' | 'offline';
     rpcConnected: boolean;
     rpcUrl: string;
+    aiOpen?: boolean;
     onselectpreset: (id: string) => void;
     oncompile: () => void;
     onshare: () => void;
     onopenexport: () => void;
     onopenapipopover: () => void;
     onopenworkspace?: () => void;
+    onopenai?: () => void;
     ontryattack: () => void;
   }
 
@@ -28,16 +30,26 @@
     apiMode,
     rpcConnected,
     rpcUrl,
+    aiOpen = false,
     onselectpreset,
     oncompile,
     onshare,
     onopenexport,
     onopenapipopover,
     onopenworkspace,
+    onopenai,
     ontryattack
   }: Props = $props();
 
   const opsLabel = $derived(`${String(opCount).padStart(2, '0')} / 16`);
+
+  const TEMPLATE_SHORT_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
+    budget: 'Spending Budget'
+  };
+
+  function getTemplateShortLabel(id: string, fallback: string): string {
+    return TEMPLATE_SHORT_LABEL_OVERRIDES[id] ?? fallback;
+  }
 </script>
 
 <header class="h-[52px] shrink-0 bg-panel border-b border-hairline shadow-[inset_0_-1px_0_rgba(255,255,255,0.02)] px-2 xl:px-3 flex items-center justify-between gap-1.5 sm:gap-2 xl:gap-3 z-20 min-w-0 max-w-full overflow-hidden">
@@ -82,7 +94,7 @@
         class="clause-btn-secondary bg-elevated hover:bg-[#1A212E] border border-hairline hover:border-hairlineHover rounded-md px-1.5 xl:px-2.5 py-1.5 sm:py-1 text-[11px] xl:text-xs font-mono text-[#F1F5F9] focus:outline-none focus:border-amberAccent cursor-pointer min-w-[84px] max-w-[132px] sm:max-w-[180px] lg:max-w-[156px] xl:max-w-[260px] 2xl:max-w-[290px] truncate"
       >
         {#each TEMPLATES as tpl}
-          <option value={tpl.id}>{tpl.filename} — {tpl.shortLabel}</option>
+          <option value={tpl.id}>{tpl.filename} — {getTemplateShortLabel(tpl.id, tpl.shortLabel)}</option>
         {/each}
       </select>
     </div>
@@ -183,6 +195,23 @@
       </svg>
       <span>Share</span>
     </button>
+
+    <!-- Optional BYOK AI Assistant Drawer Toggle -->
+    {#if onopenai}
+      <button
+        id="btn-ai-toggle"
+        data-testid="btn-ai-toggle"
+        type="button"
+        onclick={onopenai}
+        aria-pressed={aiOpen}
+        title="Optional BYOK AI Assistant (loaded on demand)"
+        class="clause-btn-secondary inline-flex items-center px-2 xl:px-2.5 py-1.5 rounded-md text-[10.5px] xl:text-[11px] font-mono border cursor-pointer shrink-0 min-h-[34px] sm:min-h-0 {aiOpen
+          ? 'bg-amberAccent/15 text-amberAccent border-amberAccent/45'
+          : 'bg-obsidian hover:bg-elevated text-[#94A3B8] hover:text-[#E2E8F0] border-hairline hover:border-hairlineHover'}"
+      >
+        <span>AI</span>
+      </button>
+    {/if}
 
     <!-- Compiler API URL & Privacy Popover Trigger -->
     <button

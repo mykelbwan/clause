@@ -539,6 +539,18 @@ console.log('Address:', created.address, 'Opening:', created.opening_hex);`;
           </div>
         {/if}
 
+        {#if compiledCodeId}
+          <div class="space-y-0.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-[#64748B]">Code ID (Program Hash)</span>
+              <button type="button" onclick={() => copyText('code_id', compiledCodeId ?? '')} class="text-[10px] font-mono text-cyanCtx hover:text-cyan-300 cursor-pointer">Copy</button>
+            </div>
+            <div data-testid="export-code-id" class="p-2 rounded bg-obsidian border border-hairline font-mono text-[11px] text-[#E5E7EB] break-all select-all">
+              {compiledCodeId}
+            </div>
+          </div>
+        {/if}
+
         <div class="space-y-0.5">
           <div class="flex items-center justify-between">
             <span class="text-[10px] font-mono uppercase tracking-wider text-[#64748B]">opening_hex ({activeOpeningHex.length / 2} bytes)</span>
