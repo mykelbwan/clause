@@ -58,3 +58,23 @@ export {
   type ParamKind,
   type ParsedAiResponse
 } from './patch-parser.js';
+
+export {
+  createDefaultAuditAdapter,
+  createDefaultVerifyAdapter,
+  runVerifiedAiTurn,
+  type AuditAdapter,
+  type DefaultVerifyAdapterOptions,
+  type RunVerifiedAiTurnInput,
+  type SendChatAdapter,
+  type VerifyAdapter,
+  type VerifyAttemptRecord,
+  type VerifyCandidateInput,
+  type VerifyCandidateResult,
+  type VerifyLoopPhase,
+  type VerifyLoopProgress,
+  type VerifyLoopResult,
+  type VerifyLoopStatus,
+  type VerifyLoopVerification,
+  type VerifyZ3Status
+} from './verify-loop.js';
