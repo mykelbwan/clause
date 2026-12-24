@@ -708,6 +708,45 @@ export async function runVerifiedAiTurn(
       };
     }
 
+    // No-op echoed contract short-circuit on the initial turn (identical .pruv block, no params patch/error).
+    if (
+      attempt === 0 &&
+      parsed.proposedSource !== null &&
+      parsed.paramsPatch === null &&
+      parsed.paramsPatchError === null &&
+      parsed.diff !== null &&
+      !parsed.diff.hasChanges
+    ) {
+      const record: VerifyAttemptRecord = {
+        attempt: 0,
+        rawResponse,
+        parsed,
+        mergedParams,
+        compileOk: true,
+        compileErrors: [],
+        z3Status: 'skipped',
+        z3Summary: null,
+        z3Counterexample: null,
+        auditFindings: [],
+        highAuditCount: 0,
+        passed: true,
+        failureReason: null
+      };
+      attempts.push(record);
+      emit('prose_only', 0, 'Completed prose response (no contract changes).');
+      return {
+        status: 'prose_only',
+        explanation: parsed.explanation,
+        proposedSource: null,
+        paramsPatch: null,
+        mergedParams,
+        paramsPatchError: null,
+        diff: null,
+        verification: null,
+        attempts
+      };
+    }
+
     let record: VerifyAttemptRecord;
 
     if (parsed.paramsPatchError !== null || parsed.proposedSource === null) {

@@ -61,12 +61,19 @@ export class AiClientError extends Error {
   }
 }
 
+export interface AiModelOption {
+  id: string;
+  label: string;
+  contextLength?: number;
+}
+
 export interface AiProviderPreset {
   readonly id: AiProviderId;
   readonly label: string;
   readonly description: string;
   readonly endpoint: string;
   readonly defaultModel: string;
+  readonly modelPlaceholder: string;
   readonly exampleModels: readonly string[];
   readonly requiresApiKey: boolean;
 }
@@ -79,8 +86,9 @@ export const AI_PROVIDER_PRESETS: Readonly<Record<AiProviderId, AiProviderPreset
     label: 'OpenRouter',
     description: 'Access multiple frontier models through a single OpenRouter API key.',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    defaultModel: 'anthropic/claude-sonnet-4',
-    exampleModels: ['anthropic/claude-sonnet-4', 'openai/gpt-4o', 'google/gemini-2.5-pro'],
+    defaultModel: '',
+    modelPlaceholder: 'Fetch models or enter slug',
+    exampleModels: [],
     requiresApiKey: true
   },
   openai: {
@@ -88,8 +96,9 @@ export const AI_PROVIDER_PRESETS: Readonly<Record<AiProviderId, AiProviderPreset
     label: 'OpenAI',
     description: 'Direct browser access to the OpenAI Chat Completions API.',
     endpoint: 'https://api.openai.com/v1/chat/completions',
-    defaultModel: 'gpt-4o',
-    exampleModels: ['gpt-4o', 'gpt-4o-mini', 'o3-mini'],
+    defaultModel: '',
+    modelPlaceholder: 'Fetch models or enter ID',
+    exampleModels: [],
     requiresApiKey: true
   },
   anthropic: {
@@ -97,8 +106,9 @@ export const AI_PROVIDER_PRESETS: Readonly<Record<AiProviderId, AiProviderPreset
     label: 'Anthropic',
     description: 'Direct browser access to the Anthropic Messages API.',
     endpoint: 'https://api.anthropic.com/v1/messages',
-    defaultModel: 'claude-sonnet-4-20250514',
-    exampleModels: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-20250219', 'claude-3-5-haiku-20241022'],
+    defaultModel: '',
+    modelPlaceholder: 'Fetch models or enter ID',
+    exampleModels: [],
     requiresApiKey: true
   },
   gemini: {
@@ -106,8 +116,9 @@ export const AI_PROVIDER_PRESETS: Readonly<Record<AiProviderId, AiProviderPreset
     label: 'Google Gemini',
     description: 'Direct browser access to the Gemini REST API (key sent via header).',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/models',
-    defaultModel: 'gemini-2.5-flash',
-    exampleModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    defaultModel: 'gemini-flash-latest',
+    modelPlaceholder: 'Fetch models or enter ID (e.g. gemini-flash-latest)',
+    exampleModels: [],
     requiresApiKey: true
   },
   custom: {
@@ -115,8 +126,9 @@ export const AI_PROVIDER_PRESETS: Readonly<Record<AiProviderId, AiProviderPreset
     label: 'Custom / Local (Ollama)',
     description: 'OpenAI-compatible endpoint (loopback http:// allowed for local Ollama).',
     endpoint: DEFAULT_CUSTOM_BASE_URL,
-    defaultModel: 'qwen2.5-coder:14b',
-    exampleModels: ['qwen2.5-coder:14b', 'llama3.1:8b', 'deepseek-r1:14b'],
+    defaultModel: '',
+    modelPlaceholder: 'Fetch local models or enter tag',
+    exampleModels: [],
     requiresApiKey: false
   }
 };

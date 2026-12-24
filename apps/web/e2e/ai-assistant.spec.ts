@@ -2,6 +2,7 @@ import { SAMPLE_ADDRESSES, encodeOpeningHex, getTemplateById } from '@clause/abi
 import { expect, test, type Page } from '@playwright/test';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
 const AI_STORAGE_KEY = 'clause.ai.settings.v1';
 
 const MOCK_COMPILED_DEFINITION = {
@@ -86,6 +87,18 @@ test.describe('Clause BYOK AI Assistant E2E (Offline Mocked)', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ ok: true, pruvAvailable: true, z3Available: true, abiVersion: 3 })
+      })
+    );
+    await page.route(OPENROUTER_MODELS_URL, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: [
+            { id: 'anthropic/claude-sonnet-4', name: 'Claude Sonnet 4', context_length: 200000 },
+            { id: 'openai/gpt-4o', name: 'GPT-4o', context_length: 128000 }
+          ]
+        })
       })
     );
   });
@@ -315,6 +328,7 @@ test.describe('Clause BYOK AI Assistant E2E (Offline Mocked)', () => {
     await page.getByTestId('btn-ai-toggle').click();
     await expect(page.getByTestId('ai-drawer')).toBeVisible();
     await page.getByTestId('ai-api-key-input').fill('sk-e2e-mock-repair-key');
+    await page.getByTestId('ai-model-input').fill('anthropic/claude-sonnet-4');
     await page.getByTestId('ai-prompt-input').fill('Add a fee <= max_fee postcondition.');
     await page.getByTestId('btn-ai-send').click();
 
@@ -370,6 +384,7 @@ test.describe('Clause BYOK AI Assistant E2E (Offline Mocked)', () => {
 
     await page.getByTestId('btn-ai-toggle').click();
     await page.getByTestId('ai-api-key-input').fill('sk-e2e-mock-cancel-key');
+    await page.getByTestId('ai-model-input').fill('anthropic/claude-sonnet-4');
     await page.getByTestId('ai-prompt-input').fill('Draft a slow change I will cancel.');
     await page.getByTestId('btn-ai-send').click();
 
@@ -447,6 +462,7 @@ test.describe('Clause BYOK AI Assistant E2E (Offline Mocked)', () => {
     expect(llmCalls).toBe(0);
 
     await page.getByTestId('ai-api-key-input').fill('sk-e2e-mock-opening-key');
+    await page.getByTestId('ai-model-input').fill('anthropic/claude-sonnet-4');
     await page.getByTestId('btn-ai-send').click();
 
     await expect(page.getByTestId('ai-prose-entry')).toContainText(
@@ -464,5 +480,47 @@ test.describe('Clause BYOK AI Assistant E2E (Offline Mocked)', () => {
     expect(serializedBody).toContain('16-Slot Disassembly:');
     expect(serializedBody).toContain('[00]');
     expect(serializedBody).toContain(vault.defaultOpening.recoveryAuthority);
+  });
+
+  test('6. Dynamic model discovery populates picker and updates stale UI labels', async ({
+    page
+  }) => {
+    let modelFetchCalls = 0;
+    await page.route(OPENROUTER_MODELS_URL, async (route) => {
+      modelFetchCalls += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: [
+            { id: 'openai/gpt-4o', name: 'GPT-4o', context_length: 128000 },
+            { id: 'anthropic/claude-sonnet-4', name: 'Claude Sonnet 4', context_length: 200000 },
+            { id: 'google/gemini-2.5-pro', name: 'Gemini 2.5 Pro', context_length: 1000000 }
+          ]
+        })
+      });
+    });
+
+    await page.goto('/');
+    await expect(page).toHaveTitle('Clause — Parano1d ABI 3 Contract IDE');
+    await expect(page.getByTestId('preset-select').locator('option[value="budget"]')).toHaveText(
+      'budget.pruv — Spending Budget'
+    );
+
+    await page.getByTestId('btn-ai-toggle').click();
+    await expect(page.getByTestId('ai-drawer')).toBeVisible();
+    await expect(page.getByTestId('ai-model-input')).toHaveValue('');
+
+    await page.getByTestId('btn-ai-fetch-models').click();
+    await expect(page.getByTestId('ai-model-count')).toHaveText('3 models');
+    await expect(page.getByTestId('ai-model-select')).toBeVisible();
+    expect(modelFetchCalls).toBe(1);
+
+    // Auto-selects first sorted model when current model is empty
+    await expect(page.getByTestId('ai-model-input')).toHaveValue('anthropic/claude-sonnet-4');
+
+    // Picking a returned model updates both select and manual input
+    await page.getByTestId('ai-model-select').selectOption('google/gemini-2.5-pro');
+    await expect(page.getByTestId('ai-model-input')).toHaveValue('google/gemini-2.5-pro');
   });
 });

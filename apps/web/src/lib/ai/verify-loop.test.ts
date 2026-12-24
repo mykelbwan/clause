@@ -118,6 +118,48 @@ describe('runVerifiedAiTurn', () => {
     expect(progress.map((p) => p.phase)).toEqual(['generating', 'prose_only']);
   });
 
+  it('short-circuits to prose_only with 0 /api/verify calls when attempt 0 echoes an identical .pruv block', async () => {
+    const progress: VerifyLoopProgress[] = [];
+    const sendChatImpl = vi.fn(async (_req: AiChatRequest) =>
+      makeChatResponse(
+        [
+          'Hello! Here is your current contract unchanged.',
+          '```pruv',
+          BASE_SOURCE,
+          '```'
+        ].join('\n')
+      )
+    );
+    const verifyImpl = vi.fn(async (): Promise<VerifyCandidateResult> => {
+      throw new Error('verify must not be called for no-op echoed .pruv');
+    });
+
+    const result = await runVerifiedAiTurn({
+      config: BASE_CONFIG,
+      task: 'draft_or_edit',
+      userMessage: 'hi, what does this contract do?',
+      context: BASE_CONTEXT,
+      flags: BASE_FLAGS,
+      onProgress: (p) => progress.push(p),
+      sendChatImpl,
+      verifyImpl
+    });
+
+    expect(result.status).toBe('prose_only');
+    expect(result.explanation).toBe('Hello! Here is your current contract unchanged.');
+    expect(result.proposedSource).toBeNull();
+    expect(result.paramsPatch).toBeNull();
+    expect(result.paramsPatchError).toBeNull();
+    expect(result.diff).toBeNull();
+    expect(result.verification).toBeNull();
+    expect(result.mergedParams).toEqual(BASE_CONTEXT.params);
+    expect(result.attempts).toHaveLength(1);
+    expect(result.attempts[0]?.z3Status).toBe('skipped');
+    expect(sendChatImpl).toHaveBeenCalledTimes(1);
+    expect(verifyImpl).toHaveBeenCalledTimes(0);
+    expect(progress.map((p) => p.phase)).toEqual(['generating', 'prose_only']);
+  });
+
   it('returns verified on first try with audit findings attached and expected progress phases', async () => {
     const progress: VerifyLoopProgress[] = [];
     const budgetOpening = getTemplateById('budget').defaultOpening;

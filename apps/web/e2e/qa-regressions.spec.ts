@@ -125,7 +125,10 @@ test.describe('QA Regression Suite (Bugs 3, 4, 5, 6, 7)', () => {
             postconditions: 2,
             diagnostics: [],
             durationMs: 10,
-            rawOutput: 'ok'
+            rawOutput: 'ok',
+            address: 'o15n6kuv68lwuhz4n6kt78jmr3n4fjqgnxwpyxgmh0l2lw6g3g5xnsfw5x6f',
+            opening_hex: '4e4f49444f424a33' + '00'.repeat(691),
+            code_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90'
           })
         });
       }
@@ -184,11 +187,19 @@ test.describe('QA Regression Suite (Bugs 3, 4, 5, 6, 7)', () => {
     await expect(page.locator('text=Compiled ABI 3 Instructions')).toBeVisible();
     await expect(page.locator('text=Z3 Formal Verification')).toBeVisible();
 
-    // Bug 7: toast appears at top (not bottom-right over witness) and clears on compile failure
+    // Bug 7: toast appears at top-center (not bottom-right over witness, not top-right over drawer/header) and clears on compile failure
     await page.getByTestId('btn-compile-verify').click();
     await expect(page.getByTestId('toast')).toContainText('Verified by Z3 in 92ms');
     const toastBox = await page.getByTestId('toast').boundingBox();
     expect(toastBox && toastBox.y < 140).toBe(true);
+    expect(toastBox && toastBox.x + toastBox.width < 1140).toBe(true);
+
+    // Export tab renders compiled code_id returned by /api/compile
+    await page.getByTestId('nav-export').click();
+    await expect(page.getByTestId('export-code-id')).toContainText(
+      'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90'
+    );
+    await page.getByTestId('nav-workbench').click();
 
     await page.getByTestId('btn-compile-verify').click();
     await expect(page.getByTestId('instructions-stale-banner')).toBeVisible();

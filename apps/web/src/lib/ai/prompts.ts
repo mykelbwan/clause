@@ -183,7 +183,8 @@ export interface BuildRepairPromptInput {
 const TASK_INSTRUCTIONS: Readonly<Record<AiTaskKind, string>> = {
   draft_or_edit: [
     'Task mode: `draft_or_edit`.',
-    'Output format:',
+    'ONLY output a fenced ```pruv code block when the user actually requests creating, modifying, or fixing code. For greetings, questions, or explanations, respond in concise prose without echoing the unchanged contract.',
+    'When proposing code changes:',
     '1. Write a concise rationale summarizing the contract behavior or changes.',
     '2. Output a single complete fenced ```pruv code block containing the FULL updated `.pruv` file (NEVER omit lines or write `// ... unchanged ...` placeholders).',
     '3. ONLY if parameter values need to be added or changed, output an optional fenced ```clause-params JSON object where EVERY value is a quoted string (all `u64` values MUST be canonical decimal strings like `"1000000"`, NEVER raw JSON numbers).'

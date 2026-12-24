@@ -8,11 +8,13 @@ export {
   type AiConfig,
   type AiErrorCode,
   type AiMessage,
+  type AiModelOption,
   type AiProviderId,
   type AiProviderPreset
 } from './types.js';
 
 export {
+  fetchAvailableModels,
   redactSecrets,
   sendChat,
   testConnection,
@@ -59,6 +61,13 @@ export {
   type ParamKind,
   type ParsedAiResponse
 } from './patch-parser.js';
+
+export {
+  parseInlineMarkdown,
+  parseMarkdown,
+  type MarkdownBlock,
+  type MarkdownInlineToken
+} from './markdown.js';
 
 export {
   createDefaultAuditAdapter,

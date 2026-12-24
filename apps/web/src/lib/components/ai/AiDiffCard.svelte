@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { VerifyLoopProgress, VerifyLoopResult } from '$lib/ai';
+  import AiProse from './AiProse.svelte';
 
   interface Props {
     result: VerifyLoopResult | null;
@@ -169,9 +170,7 @@
     <div class="p-3 space-y-2.5">
       <!-- Explanation -->
       {#if result.explanation}
-        <p class="text-[12px] text-[#E2E8F0] leading-relaxed whitespace-pre-wrap break-words">
-          {result.explanation}
-        </p>
+        <AiProse text={result.explanation} />
       {/if}
 
       <!-- Offline / Compile / Z3 Error Summary -->

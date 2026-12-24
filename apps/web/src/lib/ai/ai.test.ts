@@ -8,6 +8,7 @@ import {
   DEFAULT_CUSTOM_BASE_URL,
   forgetAiKey,
   getInMemoryAiKey,
+  fetchAvailableModels,
   loadAiConfig,
   redactSecrets,
   saveAiConfig,
@@ -450,6 +451,412 @@ describe('sendChat & testConnection (all 5 providers)', () => {
     expect(AI_PROVIDER_PRESETS.openai.requiresApiKey).toBe(true);
     expect(AI_PROVIDER_PRESETS.anthropic.requiresApiKey).toBe(true);
     expect(AI_PROVIDER_PRESETS.gemini.requiresApiKey).toBe(true);
+    expect(AI_PROVIDER_PRESETS.gemini.defaultModel).toBe('gemini-flash-latest');
+    expect(AI_PROVIDER_PRESETS.gemini.modelPlaceholder).toContain('gemini-flash-latest');
+    for (const preset of Object.values(AI_PROVIDER_PRESETS)) {
+      if (preset.id !== 'gemini') {
+        expect(preset.defaultModel).toBe('');
+      }
+      expect(preset.exampleModels).toEqual([]);
+    }
+  });
+});
+
+describe('fetchAvailableModels (all 5 providers)', () => {
+  const originalLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+
+  afterEach(() => {
+    if (originalLocation) {
+      Object.defineProperty(globalThis, 'location', originalLocation);
+    } else {
+      delete (globalThis as { location?: unknown }).location;
+    }
+  });
+
+  it('OpenRouter: fetches /api/v1/models with optional Bearer auth, X-Title, HTTP-Referer, dedupes & sorts', async () => {
+    Object.defineProperty(globalThis, 'location', {
+      value: { origin: 'https://clause.local' },
+      configurable: true
+    });
+
+    const { calls, fetchImpl } = captureFetch(() =>
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'openai/gpt-4o', name: 'GPT-4o', context_length: 128000 },
+            { id: 'anthropic/claude-sonnet-4', name: 'Claude Sonnet 4', context_length: 200000 },
+            { id: 'openai/gpt-4o', name: 'Duplicate GPT-4o', context_length: 64000 },
+            { id: 'google/gemini-2.5-flash' }
+          ]
+        }),
+        { status: 200 }
+      )
+    );
+
+    const models = await fetchAvailableModels(
+      makeConfig({ provider: 'openrouter', apiKey: SENTINEL_KEY }),
+      undefined,
+      fetchImpl
+    );
+
+    expect(calls).toHaveLength(1);
+    const call = calls[0]!;
+    expect(call.url).toBe('https://openrouter.ai/api/v1/models');
+    expect(call.init.method).toBe('GET');
+    expect(getHeader(call.init, 'Authorization')).toBe(`Bearer ${SENTINEL_KEY}`);
+    expect(getHeader(call.init, 'X-Title')).toBe('Clause IDE');
+    expect(getHeader(call.init, 'HTTP-Referer')).toBe('https://clause.local');
+
+    expect(models).toEqual([
+      { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4', contextLength: 200000 },
+      { id: 'google/gemini-2.5-flash', label: 'google/gemini-2.5-flash' },
+      { id: 'openai/gpt-4o', label: 'GPT-4o', contextLength: 128000 }
+    ]);
+
+    // Also omits Authorization when apiKey is empty
+    const noKey = captureFetch(() => new Response(JSON.stringify({ data: [] }), { status: 200 }));
+    await fetchAvailableModels(makeConfig({ provider: 'openrouter', apiKey: '' }), undefined, noKey.fetchImpl);
+    expect(getHeader(noKey.calls[0]!.init, 'Authorization')).toBeUndefined();
+    expect(getHeader(noKey.calls[0]!.init, 'X-Title')).toBe('Clause IDE');
+  });
+
+  it('OpenAI: sends Bearer auth and filters out non-chat/non-text models while keeping chat/reasoning', async () => {
+    const { calls, fetchImpl } = captureFetch(() =>
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'gpt-4o' },
+            { id: 'o3-mini' },
+            { id: 'o1-preview' },
+            { id: 'o4-mini' },
+            { id: 'chatgpt-4o-latest' },
+            { id: 'text-embedding-3-large' },
+            { id: 'whisper-1' },
+            { id: 'tts-1-hd' },
+            { id: 'dall-e-3' },
+            { id: 'omni-moderation-latest' },
+            { id: 'gpt-4o-transcribe' },
+            { id: 'gpt-4o-realtime-preview' },
+            { id: 'sora-1' },
+            { id: 'babbage-002' },
+            { id: 'davinci-002' }
+          ]
+        }),
+        { status: 200 }
+      )
+    );
+
+    const models = await fetchAvailableModels(
+      makeConfig({ provider: 'openai', apiKey: SENTINEL_KEY }),
+      undefined,
+      fetchImpl
+    );
+
+    expect(calls[0]!.url).toBe('https://api.openai.com/v1/models');
+    expect(calls[0]!.init.method).toBe('GET');
+    expect(getHeader(calls[0]!.init, 'Authorization')).toBe(`Bearer ${SENTINEL_KEY}`);
+
+    expect(models.map((m) => m.id)).toEqual([
+      'chatgpt-4o-latest',
+      'gpt-4o',
+      'o1-preview',
+      'o3-mini',
+      'o4-mini'
+    ]);
+  });
+
+  it('Anthropic: sends required direct-browser header and parses id/display_name', async () => {
+    const { calls, fetchImpl } = captureFetch(() =>
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'claude-sonnet-4-20250514', display_name: 'Claude Sonnet 4' },
+            { id: 'claude-3-5-haiku-20241022', display_name: 'Claude 3.5 Haiku' }
+          ]
+        }),
+        { status: 200 }
+      )
+    );
+
+    const models = await fetchAvailableModels(
+      makeConfig({ provider: 'anthropic', apiKey: SENTINEL_KEY }),
+      undefined,
+      fetchImpl
+    );
+
+    const call = calls[0]!;
+    expect(call.url).toBe('https://api.anthropic.com/v1/models?limit=100');
+    expect(call.init.method).toBe('GET');
+    expect(getHeader(call.init, 'x-api-key')).toBe(SENTINEL_KEY);
+    expect(getHeader(call.init, 'anthropic-version')).toBe('2023-06-01');
+    expect(getHeader(call.init, 'anthropic-dangerous-direct-browser-access')).toBe('true');
+
+    expect(models).toEqual([
+      { id: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku' },
+      { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' }
+    ]);
+  });
+
+  it('Gemini: sends x-goog-api-key header (NEVER in URL), filters to generateContent, strips models/ prefix, and excludes non-coding models', async () => {
+    const { calls, fetchImpl } = captureFetch(() =>
+      new Response(
+        JSON.stringify({
+          models: [
+            {
+              name: 'models/gemini-2.5-pro',
+              displayName: 'Gemini 2.5 Pro',
+              inputTokenLimit: 1048576,
+              supportedGenerationMethods: ['generateContent', 'countTokens']
+            },
+            {
+              name: 'models/gemini-flash-latest',
+              displayName: 'Gemini Flash Latest',
+              inputTokenLimit: 1048576,
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/nano-banana-pro-preview',
+              displayName: 'Nano Banana Pro',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/gemini-2.5-flash-preview-tts',
+              displayName: 'Gemini 2.5 Flash TTS',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/tts-experimental',
+              displayName: 'TTS Experimental',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/gemini-2.5-flash-image-preview',
+              displayName: 'Gemini 2.5 Flash Image',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/lyria-realtime-exp',
+              displayName: 'Lyria Realtime',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/gemini-robotics-er-1.5-preview',
+              displayName: 'Gemini Robotics ER 1.5',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/deep-research-pro-preview-12-2025',
+              displayName: 'Deep Research Pro',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/gemini-2.5-computer-use-preview',
+              displayName: 'Gemini Computer Use',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/gemini-2.5-flash-native-audio',
+              displayName: 'Gemini Native Audio',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/gemini-custom-preview',
+              displayName: 'Experimental Image Generator',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/veo-2.0-generate-001',
+              displayName: 'Veo 2.0',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/aqa',
+              displayName: 'Attributed Question Answering',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/text-embedding-004',
+              displayName: 'Text Embedding 004',
+              supportedGenerationMethods: ['embedContent']
+            },
+            {
+              name: 'models/imagen-3.0-generate-002',
+              displayName: 'Imagen 3',
+              supportedGenerationMethods: ['predict']
+            }
+          ]
+        }),
+        { status: 200 }
+      )
+    );
+
+    const models = await fetchAvailableModels(
+      makeConfig({ provider: 'gemini', apiKey: SENTINEL_KEY }),
+      undefined,
+      fetchImpl
+    );
+
+    const call = calls[0]!;
+    expect(call.url).toBe('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100');
+    expect(call.url).not.toContain(SENTINEL_KEY);
+    expect(call.url).not.toContain('key=');
+    expect(getHeader(call.init, 'x-goog-api-key')).toBe(SENTINEL_KEY);
+
+    expect(models).toEqual([
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', contextLength: 1048576 },
+      { id: 'gemini-flash-latest', label: 'Gemini Flash Latest', contextLength: 1048576 }
+    ]);
+  });
+
+  it('Custom / Local Ollama: derives /v1/models from /v1/chat/completions and /v1, omitting empty Authorization', async () => {
+    const first = captureFetch(() =>
+      new Response(JSON.stringify({ data: [{ id: 'qwen2.5-coder:14b' }] }), { status: 200 })
+    );
+    const models1 = await fetchAvailableModels(
+      makeConfig({
+        provider: 'custom',
+        apiKey: '',
+        customBaseUrl: 'http://127.0.0.1:11434/v1/chat/completions'
+      }),
+      undefined,
+      first.fetchImpl
+    );
+    expect(first.calls).toHaveLength(1);
+    expect(first.calls[0]!.url).toBe('http://127.0.0.1:11434/v1/models');
+    expect(getHeader(first.calls[0]!.init, 'Authorization')).toBeUndefined();
+    expect(models1).toEqual([{ id: 'qwen2.5-coder:14b', label: 'qwen2.5-coder:14b' }]);
+
+    const second = captureFetch(() =>
+      new Response(JSON.stringify({ data: [{ id: 'llama3.1:8b' }] }), { status: 200 })
+    );
+    const models2 = await fetchAvailableModels(
+      makeConfig({
+        provider: 'custom',
+        apiKey: '',
+        customBaseUrl: 'http://127.0.0.1:11434/v1'
+      }),
+      undefined,
+      second.fetchImpl
+    );
+    expect(second.calls[0]!.url).toBe('http://127.0.0.1:11434/v1/models');
+    expect(models2).toEqual([{ id: 'llama3.1:8b', label: 'llama3.1:8b' }]);
+  });
+
+  it('Custom / Local Ollama: falls back to /api/tags on 404, non-JSON, or empty /v1/models', async () => {
+    for (const primaryFactory of [
+      () => new Response('Not Found', { status: 404 }),
+      () => new Response('<html>not json</html>', { status: 200 }),
+      () => new Response(JSON.stringify({ data: [] }), { status: 200 })
+    ]) {
+      const { calls, fetchImpl } = captureFetch((url) => {
+        if (url.endsWith('/v1/models')) return primaryFactory();
+        return new Response(
+          JSON.stringify({
+            models: [{ name: 'deepseek-r1:14b' }, { name: 'qwen2.5-coder:7b' }]
+          }),
+          { status: 200 }
+        );
+      });
+
+      const models = await fetchAvailableModels(
+        makeConfig({
+          provider: 'custom',
+          apiKey: '',
+          customBaseUrl: DEFAULT_CUSTOM_BASE_URL
+        }),
+        undefined,
+        fetchImpl
+      );
+
+      expect(calls.map((c) => c.url)).toEqual([
+        'http://127.0.0.1:11434/v1/models',
+        'http://127.0.0.1:11434/api/tags'
+      ]);
+      expect(models).toEqual([
+        { id: 'deepseek-r1:14b', label: 'deepseek-r1:14b' },
+        { id: 'qwen2.5-coder:7b', label: 'qwen2.5-coder:7b' }
+      ]);
+    }
+  });
+
+  it('Custom / Local Ollama: rejects remote http URL and does not mask 401 with /api/tags fallback', async () => {
+    const remote = captureFetch(() => new Response('{}', { status: 200 }));
+    await expect(
+      fetchAvailableModels(
+        makeConfig({
+          provider: 'custom',
+          customBaseUrl: 'http://remote.example.com:11434/v1/chat/completions'
+        }),
+        undefined,
+        remote.fetchImpl
+      )
+    ).rejects.toMatchObject({ code: 'invalid_config', retryable: false });
+    expect(remote.calls).toHaveLength(0);
+
+    const authFail = captureFetch(() =>
+      new Response(JSON.stringify({ error: `bad key ${SENTINEL_KEY}` }), { status: 401 })
+    );
+    await expect(
+      fetchAvailableModels(
+        makeConfig({
+          provider: 'custom',
+          apiKey: SENTINEL_KEY,
+          customBaseUrl: DEFAULT_CUSTOM_BASE_URL
+        }),
+        undefined,
+        authFail.fetchImpl
+      )
+    ).rejects.toSatisfy((err: unknown) => {
+      if (!(err instanceof AiClientError)) return false;
+      expect(err.code).toBe('auth');
+      expect(err.message).not.toContain(SENTINEL_KEY);
+      expect(err.message).toContain('[REDACTED]');
+      return true;
+    });
+    expect(authFail.calls).toHaveLength(1);
+  });
+
+  it('classifies missing key, 401, 429, AbortError, and CORS TypeError with secret redaction', async () => {
+    await expect(
+      fetchAvailableModels(makeConfig({ provider: 'openai', apiKey: '' }), undefined, vi.fn())
+    ).rejects.toMatchObject({ code: 'invalid_config', retryable: false });
+
+    const rate = captureFetch(() =>
+      new Response(JSON.stringify({ error: `limit for ${SENTINEL_KEY}` }), { status: 429 })
+    );
+    await expect(
+      fetchAvailableModels(makeConfig({ provider: 'openai', apiKey: SENTINEL_KEY }), undefined, rate.fetchImpl)
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof AiClientError &&
+        err.code === 'rate_limit' &&
+        err.retryable === true &&
+        !err.message.includes(SENTINEL_KEY)
+      );
+    });
+
+    const abort = captureFetch(() => {
+      const e = new Error('aborted');
+      e.name = 'AbortError';
+      throw e;
+    });
+    await expect(
+      fetchAvailableModels(makeConfig({ provider: 'anthropic', apiKey: SENTINEL_KEY }), undefined, abort.fetchImpl)
+    ).rejects.toMatchObject({ code: 'aborted', retryable: false });
+
+    const net = captureFetch(() => {
+      throw new TypeError(`CORS error ${SENTINEL_KEY}`);
+    });
+    await expect(
+      fetchAvailableModels(makeConfig({ provider: 'gemini', apiKey: SENTINEL_KEY }), undefined, net.fetchImpl)
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof AiClientError &&
+        err.code === 'cors_or_network' &&
+        err.retryable === true &&
+        !err.message.includes(SENTINEL_KEY)
+      );
+    });
   });
 });
 

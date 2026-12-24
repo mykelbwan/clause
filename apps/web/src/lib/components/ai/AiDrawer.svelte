@@ -13,6 +13,7 @@
     type AiContextFlags,
     type AiContextInput,
     type AiDecodedOpeningContext,
+    type AiProviderId,
     type AiTaskKind,
     type AiZ3Context,
     type ParamKind,
@@ -20,6 +21,7 @@
     type VerifyLoopResult
   } from '$lib/ai';
   import AiDiffCard from './AiDiffCard.svelte';
+  import AiProse from './AiProse.svelte';
   import AiSettingsPanel from './AiSettingsPanel.svelte';
 
   export interface AiApplyPatchPayload {
@@ -277,6 +279,8 @@
       return;
     }
 
+    settingsOpen = false;
+
     const controller = new AbortController();
     activeController = controller;
     running = true;
@@ -398,6 +402,12 @@
     return QUICK_MODES.find((m) => m.id === id)?.label ?? id;
   }
 
+  function shortProviderLabel(provider: AiProviderId): string {
+    if (provider === 'gemini') return 'Gemini';
+    if (provider === 'custom') return 'Local';
+    return AI_PROVIDER_PRESETS[provider].label;
+  }
+
   onDestroy(() => {
     if (activeController) {
       activeController.abort();
@@ -429,11 +439,23 @@
       <!-- Header -->
       <div class="shrink-0 px-4 py-3 bg-elevated border-b border-hairline flex items-center justify-between gap-2">
         <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <h2 class="text-sm font-semibold text-[#F3F4F6]">AI Assistant</h2>
-            <span class="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-obsidian text-[#94A3B8] border border-hairline">
-              BYOK · {AI_PROVIDER_PRESETS[config.provider].label}
-            </span>
+          <div class="flex items-center gap-2 min-w-0">
+            <h2 class="text-sm font-semibold text-[#F3F4F6] shrink-0">AI Assistant</h2>
+            {#if !settingsOpen}
+              <button
+                type="button"
+                data-testid="btn-ai-model-summary"
+                onclick={() => (settingsOpen = true)}
+                title="Open AI settings"
+                class="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-obsidian text-[#CBD5E1] hover:text-amberAccent border border-hairline hover:border-amberAccent/40 transition truncate max-w-[230px] cursor-pointer"
+              >
+                {shortProviderLabel(config.provider)} · {config.model.trim() || 'Select model'}
+              </button>
+            {:else}
+              <span class="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-obsidian text-[#94A3B8] border border-hairline shrink-0">
+                BYOK · {AI_PROVIDER_PRESETS[config.provider].label}
+              </span>
+            {/if}
           </div>
           <p class="text-[10.5px] font-mono text-[#64748B] truncate mt-0.5">
             {fileName || 'Active Contract'} · Verified by pruv + Z3 before apply
@@ -582,9 +604,9 @@
           {:else if entry.result.status === 'prose_only'}
             <div
               data-testid="ai-prose-entry"
-              class="clause-card rounded-lg border border-hairline bg-obsidian/90 px-3 py-2.5 text-[12px] text-[#E2E8F0] whitespace-pre-wrap break-words leading-relaxed"
+              class="clause-card rounded-lg border border-hairline bg-obsidian/90 px-3 py-2.5"
             >
-              {entry.result.explanation}
+              <AiProse text={entry.result.explanation} />
             </div>
           {:else if entry.result.status === 'cancelled'}
             <div
@@ -649,7 +671,9 @@
           disabled={running}
           placeholder={missingRequiredKey
             ? 'Configure an API key in Settings above to send prompts…'
-            : 'Ask a question or describe a contract change… (Cmd/Ctrl+Enter to send)'}
+            : !config.model.trim()
+              ? 'Fetch or enter a model ID in Settings above to send prompts…'
+              : 'Ask a question or describe a contract change… (Cmd/Ctrl+Enter to send)'}
           class="w-full resize-none bg-obsidian border border-hairline hover:border-hairlineHover focus:border-amberAccent rounded-md px-2.5 py-2 text-[12px] text-[#F1F5F9] placeholder:text-[#475569] focus:outline-none disabled:opacity-60 leading-relaxed"
         ></textarea>
 

@@ -1105,13 +1105,15 @@
   {/if}
 
   {#if toast}
-    <div
-      role="status"
-      aria-live="polite"
-      data-testid="toast"
-      class="toast-enter fixed top-[60px] right-3 lg:right-4 z-50 max-w-[calc(100vw-24px)] px-3.5 py-2 rounded-md bg-elevated border border-amberAccent/40 text-xs font-mono text-[#F3F4F6] shadow-lg pointer-events-none"
-    >
-      {toast}
+    <div class="fixed inset-x-0 top-[60px] z-50 flex justify-center px-3 pointer-events-none">
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="toast"
+        class="toast-enter max-w-[min(calc(100vw-24px),36rem)] px-3.5 py-2 rounded-md bg-elevated/95 backdrop-blur-sm border border-amberAccent/40 text-xs font-mono text-[#F3F4F6] shadow-lg"
+      >
+        {toast}
+      </div>
     </div>
   {/if}
 </div>
