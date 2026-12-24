@@ -27,3 +27,34 @@ export {
   loadAiConfig,
   saveAiConfig
 } from './storage.js';
+
+export {
+  PRUV_ABI3_REFERENCE,
+  PRUV_REFERENCE_VERSION
+} from './pruv-reference.js';
+
+export {
+  buildPromptPayload,
+  buildRepairPrompt,
+  type AiAuditFindingInput,
+  type AiContextFlags,
+  type AiContextInput,
+  type AiContextManifestItem,
+  type AiDecodedOpeningContext,
+  type AiDisassemblySlot,
+  type AiTaskKind,
+  type AiZ3Context,
+  type BuildPromptPayloadInput,
+  type BuildRepairPromptInput,
+  type PromptPayload
+} from './prompts.js';
+
+export {
+  computeLineDiff,
+  isCanonicalU64String,
+  parseAiResponse,
+  type LineDiffEntry,
+  type LineDiffResult,
+  type ParamKind,
+  type ParsedAiResponse
+} from './patch-parser.js';
