@@ -34,6 +34,7 @@ export {
 } from './pruv-reference.js';
 
 export {
+  buildDecodedOpeningContext,
   buildPromptPayload,
   buildRepairPrompt,
   type AiAuditFindingInput,

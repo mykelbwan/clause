@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
+  import type { DecodedOpening } from '@clause/abi3';
   import type { ApiDiagnostic } from '$lib/api';
   import {
     AI_PROVIDER_PRESETS,
+    buildDecodedOpeningContext,
     buildPromptPayload,
     loadAiConfig,
     runVerifiedAiTurn,
@@ -40,6 +42,9 @@
     z3Result?: AiZ3Context | null;
     auditFindings?: AiAuditFindingInput[];
     decodedOpening?: AiDecodedOpeningContext | null;
+    rawOpening?: DecodedOpening | null;
+    openingAddress?: string | null;
+    openingCodeId?: string | null;
     initialTask?: AiTaskKind;
     initialPrompt?: string;
     launchSeq?: number;
@@ -58,6 +63,9 @@
     z3Result = null,
     auditFindings = [],
     decodedOpening = null,
+    rawOpening = null,
+    openingAddress = null,
+    openingCodeId = null,
     initialTask,
     initialPrompt,
     launchSeq = 0,
@@ -123,6 +131,16 @@
     return out;
   });
 
+  const effectiveDecodedOpening = $derived(
+    decodedOpening ??
+      (rawOpening
+        ? buildDecodedOpeningContext(rawOpening, {
+            address: openingAddress,
+            codeId: openingCodeId
+          })
+        : null)
+  );
+
   const contextInput = $derived<AiContextInput>({
     fileName,
     source,
@@ -130,7 +148,7 @@
     diagnostics,
     z3Result,
     auditFindings,
-    decodedOpening
+    decodedOpening: effectiveDecodedOpening
   });
 
   const manifestMap = $derived.by(() => {
@@ -140,7 +158,7 @@
       includeDiagnostics: true,
       includeZ3: true,
       includeAudit: true,
-      includeOpening: Boolean(decodedOpening)
+      includeOpening: Boolean(effectiveDecodedOpening)
     };
     const payload = buildPromptPayload({
       task,
@@ -203,7 +221,11 @@
           };
         } else if (initialTask === 'explain_opening') {
           flags = {
-            ...flags,
+            includeSource: false,
+            includeParams: false,
+            includeDiagnostics: false,
+            includeZ3: false,
+            includeAudit: false,
             includeOpening: true
           };
         }
@@ -466,7 +488,7 @@
             {mode.label}
           </button>
         {/each}
-        {#if task === 'explain_opening' || decodedOpening}
+        {#if task === 'explain_opening' || effectiveDecodedOpening}
           <button
             type="button"
             data-testid="ai-mode-explain_opening"
@@ -510,7 +532,7 @@
             <span class="text-[9px] opacity-75">{formatChars(chars)}c</span>
           </button>
         {/each}
-        {#if decodedOpening}
+        {#if effectiveDecodedOpening}
           {@const openingChars = manifestMap.includeOpening ?? 0}
           <button
             type="button"

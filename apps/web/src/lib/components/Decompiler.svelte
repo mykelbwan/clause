@@ -15,10 +15,11 @@
 
   interface Props {
     onhydrate: (opening: DecodedOpening, label: string) => void;
+    onexplainai?: (opening: DecodedOpening) => void;
     incomingHex?: { seq: number; hex: string } | null;
   }
 
-  let { onhydrate, incomingHex = null }: Props = $props();
+  let { onhydrate, onexplainai, incomingHex = null }: Props = $props();
 
   type SegmentId = 'magic' | 'program' | 'state' | 'parties' | 'deadline' | 'policy';
 
@@ -203,6 +204,16 @@
             onchange={(e) => handleFileInput((e.currentTarget as HTMLInputElement).files?.[0])}
           />
         </label>
+        {#if onexplainai && decoded && !errorMsg}
+          <button
+            type="button"
+            data-testid="btn-decomp-explain-ai"
+            onclick={() => decoded && onexplainai(decoded)}
+            class="px-2.5 py-1.5 rounded-md text-xs font-mono bg-obsidian hover:bg-elevated text-amberAccent/90 hover:text-amber-300 border border-hairline hover:border-amberAccent/40 transition cursor-pointer whitespace-nowrap"
+          >
+            Explain with AI →
+          </button>
+        {/if}
       </div>
     </div>
 

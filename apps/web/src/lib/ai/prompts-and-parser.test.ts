@@ -10,6 +10,7 @@ import {
 import {
   PRUV_ABI3_REFERENCE,
   PRUV_REFERENCE_VERSION,
+  buildDecodedOpeningContext,
   buildPromptPayload,
   buildRepairPrompt,
   computeLineDiff,
@@ -195,6 +196,39 @@ describe('buildPromptPayload', () => {
         expect(item.chars).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('maps DecodedOpening via buildDecodedOpeningContext including optional address and codeId', () => {
+    const budget = getTemplateById('budget');
+    const opening = budget.defaultOpening;
+    const ctx = buildDecodedOpeningContext(opening, {
+      address: 'o1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq',
+      codeId: 'abcd1234'
+    });
+
+    expect(ctx.address).toBe('o1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq');
+    expect(ctx.codeId).toBe('abcd1234');
+    expect(ctx.magic).toBe('NOIDOBJ3');
+    expect(ctx.abiVersion).toBe(3);
+    expect(ctx.deadline).toBe(opening.deadline.toString(10));
+    expect(ctx.maxFee).toBe(opening.rules.maxFee.toString(10));
+    expect(ctx.minRetained).toBe(opening.rules.minRetained.toString(10));
+    expect(ctx.maxPayout).toBe(opening.rules.maxPayout.toString(10));
+    expect(ctx.modes.claimCanContinue).toBe(opening.rules.claimCanContinue);
+    expect(ctx.modes.recoveryCanClose).toBe(opening.rules.recoveryCanClose);
+    expect(ctx.program).toHaveLength(16);
+    expect(ctx.program[0]?.isNoop).toBe(false);
+    expect(ctx.program[15]?.isNoop).toBe(true);
+    expect(typeof ctx.liveRights).toBe('object');
+
+    const payload = buildPromptPayload({
+      task: 'explain_opening',
+      userMessage: 'Explain this opening.',
+      context: { decodedOpening: ctx },
+      flags: { ...ALL_FLAGS_OFF, includeOpening: true }
+    });
+    expect(payload.userPrompt).toContain('- Address: o1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq');
+    expect(payload.userPrompt).toContain('- Code ID: abcd1234');
   });
 
   it('includes structured NOIDOBJ3 details for explain_opening', () => {

@@ -446,6 +446,9 @@
       summary: string;
       detail: string;
     }>;
+    rawOpening?: DecodedOpening | null;
+    openingAddress?: string | null;
+    openingCodeId?: string | null;
     initialTask?: LazyAiTaskKind;
     initialPrompt?: string;
     launchSeq?: number;
@@ -468,6 +471,9 @@
   let aiInitialPrompt = $state<string | undefined>(undefined);
   let aiLaunchSeq = $state(0);
   let aiLastAppliedFileId = $state<string | null>(null);
+  let aiRawOpening = $state<DecodedOpening | null>(null);
+  let aiOpeningAddress = $state<string | null>(null);
+  let aiOpeningCodeId = $state<string | null>(null);
 
   const activeParamKinds = $derived.by(() => {
     const kinds: Record<string, 'u64' | 'address'> = {};
@@ -542,6 +548,20 @@
   function openAiWithContext(payload: { task: 'explain_error_or_z3'; prompt: string }) {
     aiInitialTask = payload.task;
     aiInitialPrompt = payload.prompt;
+    aiLaunchSeq += 1;
+    aiDrawerOpen = true;
+    void ensureAiDrawerLoaded();
+  }
+
+  function openAiExplainOpening(opening: DecodedOpening) {
+    const matchesCompiled =
+      compiledOpeningHex !== null && encodeOpeningHex(opening) === compiledOpeningHex;
+    aiRawOpening = opening;
+    aiOpeningAddress = matchesCompiled ? compiledAddress : null;
+    aiOpeningCodeId = matchesCompiled ? compiledCodeId : null;
+    aiInitialTask = 'explain_opening';
+    aiInitialPrompt =
+      'Explain this decoded 699-byte NOIDOBJ3 opening in plain English. Who holds recovery authority, what changes at the exact deadline height (h-1 vs h), and can funds lock up or hit fee-ceiling/terminal-close traps?';
     aiLaunchSeq += 1;
     aiDrawerOpen = true;
     void ensureAiDrawerLoaded();
@@ -883,7 +903,11 @@
         hidden={activeTab !== 'decompiler'}
         class="h-full min-w-0 overflow-hidden"
       >
-        <Decompiler onhydrate={hydrateDebugger} incomingHex={decompilerHexOverride} />
+        <Decompiler
+          onhydrate={hydrateDebugger}
+          onexplainai={openAiExplainOpening}
+          incomingHex={decompilerHexOverride}
+        />
       </div>
 
       <div
@@ -1012,13 +1036,16 @@
   {#if AiDrawerComponent}
     <AiDrawerComponent
       open={aiDrawerOpen}
-      fileName={displayFilename}
+      fileName={activeTab === 'decompiler' && aiRawOpening ? `NOIDOBJ3 Opening (${aiRawOpening.activeInstructionCount} ops)` : displayFilename}
       {source}
       {params}
       paramKinds={activeParamKinds}
       {diagnostics}
       z3Result={aiZ3Context}
       auditFindings={aiAuditFindings}
+      rawOpening={aiRawOpening}
+      openingAddress={aiOpeningAddress}
+      openingCodeId={aiOpeningCodeId}
       initialTask={aiInitialTask}
       initialPrompt={aiInitialPrompt}
       launchSeq={aiLaunchSeq}

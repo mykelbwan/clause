@@ -1,10 +1,13 @@
-import type {
-  AuditStatus,
-  OpcodeName,
-  OperandName,
-  PlainEnglishSummary,
-  PredicateSourceName,
-  RegisterName
+import {
+  isNoopInstruction,
+  summarizeLiveRights,
+  type AuditStatus,
+  type DecodedOpening,
+  type OpcodeName,
+  type OperandName,
+  type PlainEnglishSummary,
+  type PredicateSourceName,
+  type RegisterName
 } from '@clause/abi3';
 import type { ApiDiagnostic } from '../api.js';
 import { PRUV_ABI3_REFERENCE } from './pruv-reference.js';
@@ -59,6 +62,8 @@ export interface AiDisassemblySlot {
 }
 
 export interface AiDecodedOpeningContext {
+  address?: string | null;
+  codeId?: string | null;
   magic?: string;
   abiVersion?: number;
   activeInstructionCount?: number;
@@ -85,6 +90,55 @@ export interface AiDecodedOpeningContext {
   };
   program: AiDisassemblySlot[];
   liveRights: PlainEnglishSummary | string;
+}
+
+/**
+ * Maps a decoded 699-byte `NOIDOBJ3` opening into lossless structured AI context.
+ * All `u64` fields are serialized as canonical decimal strings.
+ */
+export function buildDecodedOpeningContext(
+  opening: DecodedOpening,
+  meta?: { address?: string | null; codeId?: string | null }
+): AiDecodedOpeningContext {
+  const liveRights = summarizeLiveRights(opening);
+  return {
+    ...(meta?.address ? { address: meta.address } : {}),
+    ...(meta?.codeId ? { codeId: meta.codeId } : {}),
+    magic: opening.magic,
+    abiVersion: opening.abiVersion,
+    activeInstructionCount: opening.activeInstructionCount,
+    state: [opening.state[0].toString(10), opening.state[1].toString(10)],
+    claimAuthority: opening.claimAuthority,
+    recoveryAuthority: opening.recoveryAuthority,
+    claimRecipient: opening.claimRecipient,
+    recoveryRecipient: opening.recoveryRecipient,
+    deadline: opening.deadline.toString(10),
+    maxFee: opening.rules.maxFee.toString(10),
+    minRetained: opening.rules.minRetained.toString(10),
+    maxPayout: opening.rules.maxPayout.toString(10),
+    modes: {
+      raw: opening.rules.modes,
+      claimCanContinue: opening.rules.claimCanContinue,
+      claimCanClose: opening.rules.claimCanClose,
+      recoveryCanContinue: opening.rules.recoveryCanContinue,
+      recoveryCanClose: opening.rules.recoveryCanClose,
+      unrestrictedPayoutRecipient: opening.rules.unrestrictedPayoutRecipient
+    },
+    program: opening.program.map((inst, slot) => ({
+      slot,
+      opcode: inst.opcode,
+      destination: inst.destination,
+      left: inst.left,
+      right: inst.right,
+      predicate: {
+        source: inst.predicate.source,
+        inverted: inst.predicate.inverted
+      },
+      immediate: inst.immediate.toString(10),
+      isNoop: isNoopInstruction(inst)
+    })),
+    liveRights
+  };
 }
 
 export interface AiContextInput {
@@ -260,6 +314,12 @@ function formatDisassemblySlot(slot: AiDisassemblySlot): string {
 function formatOpeningSection(opening: AiDecodedOpeningContext | null | undefined): string {
   if (!opening) return '';
   const lines: string[] = ['### Decoded NOIDOBJ3 Opening'];
+  if (opening.address) {
+    lines.push(`- Address: ${opening.address}`);
+  }
+  if (opening.codeId) {
+    lines.push(`- Code ID: ${opening.codeId}`);
+  }
   if (opening.magic || opening.abiVersion !== undefined) {
     lines.push(
       `- Format: ${opening.magic ?? 'NOIDOBJ3'} (ABI v${opening.abiVersion ?? 3})`
