@@ -1,3 +1,4 @@
+import { SAMPLE_ADDRESSES } from '@clause/abi3';
 import { expect, test } from '@playwright/test';
 
 test.describe('QA Regression Suite (Bugs 3, 4, 5, 6, 7)', () => {
@@ -228,5 +229,241 @@ test.describe('QA Regression Suite (Bugs 3, 4, 5, 6, 7)', () => {
     }, budgetHash);
     await expect(page.getByTestId('preset-select')).toHaveValue('budget');
     await expect(page.getByTestId('ws-shared-snapshot')).toBeVisible();
+  });
+
+  test('+ File creates clean empty contract shell, focuses inside {}, syncs TopBar/Params/Opcodes/Z3, and preserves edits across switches', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await expect(page.getByTestId('ws-file-budget.pruv')).toBeVisible();
+
+    // Start from another tab to verify + File switches back to Tab 1
+    await page.getByTestId('nav-decompiler').click();
+    await expect(page.getByTestId('nav-decompiler')).toHaveAttribute('aria-selected', 'true');
+
+    // Open mobile/desktop drawer already visible on 1440x900
+    await page.getByTestId('nav-workbench').click();
+    await page.getByTestId('btn-workspace-new-file').click();
+    await page.getByTestId('input-new-file-name').fill('incrementer.pruv');
+    await page.getByTestId('btn-confirm-new-file').click();
+
+    await expect(page.getByTestId('ws-file-incrementer.pruv')).toBeVisible();
+    await expect(page.getByTestId('editor-header-filename')).toHaveText('incrementer.pruv');
+
+    // Editor shows clean empty Incrementer shell, NOT SpendingBudget or boilerplate
+    const initialLines = await page.locator('.cm-line').allTextContents();
+    expect(initialLines).toEqual(['contract Incrementer {', '    ', '}']);
+
+    // TopBar selector shows custom label instead of budget.pruv — Spending Budget
+    const selectedOptionText = await page
+      .getByTestId('preset-select')
+      .evaluate((el) => (el as HTMLSelectElement).selectedOptions[0]?.textContent?.trim() ?? '');
+    expect(selectedOptionText).toBe('incrementer.pruv — Custom');
+
+    // PARAMETERS dock shows empty-params note (no leaked template params)
+    await expect(page.getByTestId('params-empty-note')).toContainText(
+      'No param declarations found in incrementer.pruv.'
+    );
+    await expect(page.getByTestId('param-authority')).toHaveCount(0);
+    await expect(page.getByTestId('param-budget')).toHaveCount(0);
+    await expect(page.getByTestId('param-max_payment')).toHaveCount(0);
+
+    // Right-hand ABI 3 preview and meters reflect empty custom shell (00 / 16 ops, 0 / 2 state)
+    await expect(page.getByTestId('meter-ops')).toHaveText('00 / 16');
+    await expect(page.getByTestId('meter-state')).toHaveText('0 / 2');
+    await expect(page.getByTestId('z3-panel')).toContainText('CUSTOM CONTRACT');
+    await expect(page.getByTestId('z3-panel')).not.toContainText('remaining <= old(remaining)');
+    await expect(page.getByTestId('workbench-encoded-bar')).toHaveCount(0);
+    await expect(page.getByTestId('btn-inject-bug')).toBeDisabled();
+
+    // Auto-focused CodeMirror editor with cursor inside { ... } — typing a param updates PARAMETERS live
+    await expect(page.locator('.cm-content')).toBeFocused();
+    await page.keyboard.type('param step: u64;');
+    await expect(page.locator('.cm-line')).toHaveText([
+      'contract Incrementer {',
+      '    param step: u64;',
+      '}'
+    ]);
+    await expect(page.getByTestId('param-step')).toBeVisible();
+    await expect(page.getByTestId('params-empty-note')).toHaveCount(0);
+
+    // Switch to timelocked_vault via TopBar dropdown
+    await page.getByTestId('preset-select').selectOption('timelocked_vault');
+    await expect(page.getByTestId('editor-header-filename')).toHaveText('timelocked_vault.pruv');
+    await expect(page.locator('.cm-content')).toContainText('contract TimelockedVault {');
+    await expect(page.getByTestId('param-owner')).toBeVisible();
+    await expect(page.getByTestId('param-step')).toHaveCount(0);
+
+    // Switch back to budget.pruv — preserves SpendingBudget source & params
+    await page.getByTestId('ws-file-budget.pruv').click();
+    await expect(page.getByTestId('editor-header-filename')).toHaveText('budget.pruv');
+    await expect(page.locator('.cm-content')).toContainText('contract SpendingBudget {');
+    await expect(page.getByTestId('preset-select')).toHaveValue('budget');
+    await expect(page.getByTestId('param-budget')).toHaveValue('50000000');
+    await expect(page.getByTestId('meter-ops')).toHaveText('03 / 16');
+
+    // Switch to incrementer.pruv from another tab — switches to Tab 1, restores edits & focuses editor
+    await page.getByTestId('nav-export').click();
+    await page.getByTestId('nav-workbench').click();
+    await page.getByTestId('ws-file-incrementer.pruv').click();
+    await expect(page.getByTestId('editor-header-filename')).toHaveText('incrementer.pruv');
+    await expect(page.locator('.cm-content')).toContainText('param step: u64;');
+    await expect(page.locator('.cm-content')).toBeFocused();
+    await expect(page.getByTestId('param-step')).toBeVisible();
+    await expect(page.getByTestId('param-budget')).toHaveCount(0);
+    await expect(page.getByTestId('meter-ops')).toHaveText('00 / 16');
+  });
+
+  test('Stale diagnostics clear and re-sync when params change or Compile & Verify succeeds', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route('**/api/health', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          pruvAvailable: true,
+          z3Available: true,
+          abiVersion: 3,
+          localRpcProxyAvailable: false
+        })
+      })
+    );
+
+    let compileRequests = 0;
+    await page.route('**/api/compile', async (route) => {
+      compileRequests += 1;
+      const body = route.request().postDataJSON() as { params?: Record<string, string | boolean> };
+      const spendingKey = String(body?.params?.spending_key ?? '');
+      const valid = /^o1[023456789acdefghjklmnpqrstuvwxyz]{20,80}$/.test(spendingKey);
+      if (!valid) {
+        return route.fulfill({
+          status: 422,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: false,
+            error: 'invalid address format',
+            diagnostics: [
+              {
+                line: 2,
+                column: 11,
+                message: 'invalid address format (expected bech32m o1…)'
+              }
+            ]
+          })
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          definition: {
+            kind: 'custom_program',
+            definition: {
+              state: ['50000000', '0'],
+              program: [],
+              claim_authority: SAMPLE_ADDRESSES.spending,
+              recovery_authority: SAMPLE_ADDRESSES.recovery,
+              claim_recipient: SAMPLE_ADDRESSES.recipient,
+              recovery_recipient: SAMPLE_ADDRESSES.recovery,
+              deadline_height: '450000',
+              max_fee_micronoid: '1000000',
+              max_payout_micronoid: '10000000',
+              min_retained_micronoid: '0',
+              claim_can_continue: true,
+              claim_can_close: false,
+              recovery_can_continue: false,
+              recovery_can_close: true,
+              unrestricted_payout_recipient: false
+            }
+          },
+          instructions: [],
+          state: ['50000000', '0'],
+          opCount: 0,
+          stateUsed: 2,
+          scratchUsed: 0,
+          postconditions: 2,
+          diagnostics: [],
+          durationMs: 10,
+          rawOutput: 'ok',
+          address: SAMPLE_ADDRESSES.spending,
+          opening_hex: '4e4f49444f424a33' + '00'.repeat(691),
+          code_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90'
+        })
+      });
+    });
+
+    await page.route('**/api/verify', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          feasible: true,
+          verified: true,
+          verdict: 'Verified',
+          query1: 'sat',
+          query2: 'unsat',
+          counterexample: null,
+          rawModel: null,
+          smt: '(check-sat)',
+          durationMs: 25,
+          rawOutput: 'sat\nunsat'
+        })
+      })
+    );
+
+    await page.goto('/');
+    await expect(page.getByTestId('pruv-editor')).toBeVisible();
+
+    // 1. Enter invalid address param — debounced live check must show banner + line error + lint gutter marker
+    const spendingInput = page.getByTestId('param-spending_key');
+    await spendingInput.fill('bad_addr');
+    await expect(page.getByTestId('editor-diagnostics-panel')).toContainText(
+      'L2:11: invalid address format (expected bech32m o1…)'
+    );
+    await expect(page.locator('.cm-line.diagnostic-error')).toHaveCount(1);
+    await expect(page.locator('.cm-lint-marker-error')).toHaveCount(1);
+    const reqsAfterError = compileRequests;
+
+    // 2. Fix address param in PARAMETERS WITHOUT touching .pruv source or clicking Check / Compile & Verify
+    await spendingInput.fill(SAMPLE_ADDRESSES.spending);
+    await expect(page.getByTestId('editor-diagnostics-panel')).toHaveCount(0);
+    await expect(page.locator('.cm-line.diagnostic-error')).toHaveCount(0);
+    await expect(page.locator('.cm-lint-marker-error')).toHaveCount(0);
+    await expect(page.locator('.cm-lintRange-error')).toHaveCount(0);
+    expect(compileRequests).toBeGreaterThan(reqsAfterError);
+
+    // 3. Break address again, trigger Compile & Verify failure, then fix + click Compile & Verify
+    await spendingInput.fill('bad_addr_2');
+    await expect(page.getByTestId('editor-diagnostics-panel')).toContainText(
+      'L2:11: invalid address format (expected bech32m o1…)'
+    );
+    await expect(page.locator('.cm-lint-marker-error')).toHaveCount(1);
+
+    await page.getByTestId('btn-compile-verify').click();
+    await expect(page.getByTestId('instructions-stale-banner')).toBeVisible();
+    await expect(page.getByTestId('editor-diagnostics-panel')).toContainText(
+      'L2:11: invalid address format (expected bech32m o1…)'
+    );
+
+    // Fix address and click Compile & Verify immediately — must clear stale banner & markers cleanly
+    await spendingInput.fill(SAMPLE_ADDRESSES.spending);
+    await page.getByTestId('btn-compile-verify').click();
+    await expect(page.getByTestId('z3-verified-box')).toBeVisible();
+    await expect(page.getByTestId('editor-diagnostics-panel')).toHaveCount(0);
+    await expect(page.locator('.cm-line.diagnostic-error')).toHaveCount(0);
+    await expect(page.locator('.cm-lint-marker-error')).toHaveCount(0);
+    await expect(page.locator('.cm-lintRange-error')).toHaveCount(0);
+
+    // Wait past live-lint debounce to confirm stale diagnostics do not re-appear
+    await page.waitForTimeout(600);
+    await expect(page.getByTestId('editor-diagnostics-panel')).toHaveCount(0);
+    await expect(page.locator('.cm-line.diagnostic-error')).toHaveCount(0);
+    await expect(page.locator('.cm-lint-marker-error')).toHaveCount(0);
   });
 });

@@ -13,10 +13,14 @@
   import type { ApiDiagnostic, VerifyResponse } from '$lib/api';
   import PruvEditor from '$lib/editor/PruvEditor.svelte';
   import { resolveDynamicLineToSlots } from '$lib/editor/pruvIntelligence';
+  import { parseParamDefsFromSource } from '$lib/workspace';
 
   interface Props {
     template: ContractTemplate;
     filename?: string;
+    fileKey?: string;
+    isCustomFile?: boolean;
+    focusRequest?: { seq: number; cursorOffset?: number } | null;
     sharedSnapshot?: boolean;
     referenceSource?: string;
     source: string;
@@ -29,6 +33,7 @@
     compiling: boolean;
     compiledAddress?: string | null;
     compiledOpeningHex?: string | null;
+    compileSuccessSeq?: number;
     onsourcechange: (next: string) => void;
     onparamchange: (name: string, value: string | boolean) => void;
     ontogglebug: () => void;
@@ -36,12 +41,16 @@
     onsendtodecompiler?: (openingHex: string) => void;
     onrunaudit?: () => void;
     onaskai?: (payload: { task: 'explain_error_or_z3'; prompt: string }) => void;
+    oncleardiagnostics?: () => void;
     oncompile: () => void;
   }
 
   let {
     template,
     filename,
+    fileKey = '',
+    isCustomFile = false,
+    focusRequest = null,
     sharedSnapshot = false,
     referenceSource,
     source,
@@ -54,6 +63,7 @@
     compiling,
     compiledAddress = null,
     compiledOpeningHex = null,
+    compileSuccessSeq = 0,
     onsourcechange,
     onparamchange,
     ontogglebug,
@@ -61,6 +71,7 @@
     onsendtodecompiler,
     onrunaudit,
     onaskai,
+    oncleardiagnostics,
     oncompile
   }: Props = $props();
 
@@ -75,7 +86,13 @@
   let mobilePane = $state<MobilePane>('editor');
   let liveDiagnostics = $state<ApiDiagnostic[]>([]);
   let paramsExpanded = $state(typeof window === 'undefined' ? true : window.innerWidth >= 1024);
-  let editorRef = $state<{ insertAtCursor: (text: string) => void } | null>(null);
+  let editorRef = $state<{
+    insertAtCursor: (text: string) => void;
+    focus: (cursorOffset?: number) => void;
+    clearDiagnostics: () => void;
+  } | null>(null);
+  let lastFileKey = '';
+  let lastCompileSuccessSeq = 0;
 
   onMount(() => {
     const coarse = window.matchMedia('(pointer: coarse)').matches;
@@ -87,14 +104,43 @@
     }
   });
 
+  $effect(() => {
+    if (fileKey && fileKey !== lastFileKey) {
+      lastFileKey = fileKey;
+      liveDiagnostics = [];
+      hoveredLine = null;
+      hoveredSlot = null;
+      showSmt = false;
+    }
+  });
+
+  $effect(() => {
+    if (compileSuccessSeq > lastCompileSuccessSeq) {
+      lastCompileSuccessSeq = compileSuccessSeq;
+      liveDiagnostics = [];
+      editorRef?.clearDiagnostics();
+    }
+  });
+
   const effectiveFilename = $derived(filename ?? template.filename);
-  const effectiveReferenceSource = $derived(referenceSource ?? template.source);
+  const effectiveReferenceSource = $derived(
+    isCustomFile ? referenceSource : (referenceSource ?? template.source)
+  );
+  const effectiveLineToSlots = $derived(isCustomFile ? {} : template.lineToSlots);
+  const effectiveInvariantNote = $derived(
+    isCustomFile
+      ? 'Formal postconditions declared with ensures are verified universally by Z3 over QF_BV bitvectors.'
+      : template.invariantNote
+  );
   const effectiveDiagnostics = $derived(diagnostics.length > 0 ? diagnostics : liveDiagnostics);
   const instructionsStale = $derived(verifyResult !== null && !verifyResult.ok);
   const isCompiled = $derived(Boolean(compiledAddress && compiledOpeningHex) && !instructionsStale);
   const activeInstructionCount = $derived(countActiveInstructions(instructions));
-  const addressParams = $derived(template.paramDefs.filter((d) => d.type === 'address'));
-  const otherParams = $derived(template.paramDefs.filter((d) => d.type !== 'address'));
+  const activeParamDefs = $derived(
+    parseParamDefsFromSource(source, isCustomFile ? undefined : template.paramDefs)
+  );
+  const addressParams = $derived(activeParamDefs.filter((d) => d.type === 'address'));
+  const otherParams = $derived(activeParamDefs.filter((d) => d.type !== 'address'));
 
   const addressGridColsClass = $derived.by(() => {
     const n = addressParams.length;
@@ -129,7 +175,7 @@
   });
 
   const dynamicLineToSlots = $derived(
-    resolveDynamicLineToSlots(source, template.lineToSlots, effectiveReferenceSource)
+    resolveDynamicLineToSlots(source, effectiveLineToSlots, effectiveReferenceSource)
   );
 
   const slotToLines = $derived.by(() => {
@@ -291,9 +337,11 @@
           <PruvEditor
             bind:this={editorRef}
             value={source}
+            {fileKey}
+            {focusRequest}
             {params}
             {diagnostics}
-            lineToSlots={template.lineToSlots}
+            lineToSlots={effectiveLineToSlots}
             referenceSource={effectiveReferenceSource}
             {highlightedLines}
             {errorLines}
@@ -305,6 +353,9 @@
             }}
             onlivediagnostics={(diags) => {
               liveDiagnostics = diags;
+              if (diags.length === 0 && diagnostics.length > 0) {
+                oncleardiagnostics?.();
+              }
             }}
           />
         </div>
@@ -371,6 +422,12 @@
         <div
           class="{paramsExpanded ? 'flex' : 'hidden'} {mobilePane === 'params' ? '!flex' : ''} flex-col p-3 lg:px-3 lg:py-2 gap-2.5 lg:gap-1.5 overflow-auto"
         >
+          {#if addressParams.length === 0 && otherParams.length === 0}
+            <p class="text-[10.5px] font-mono text-[#64748B]" data-testid="params-empty-note">
+              No <code class="text-[#94A3B8]">param</code> declarations found in {effectiveFilename}.
+            </p>
+          {/if}
+
           {#if addressParams.length > 0}
             <div class="grid {addressGridColsClass} gap-x-3 xl:gap-x-4 gap-y-2 lg:gap-y-1">
               {#each addressParams as def (def.name)}
@@ -617,10 +674,14 @@
               id="btn-inject-bug"
               data-testid="btn-inject-bug"
               type="button"
+              disabled={isCustomFile}
               onclick={ontogglebug}
-              class="clause-btn-secondary inline-flex items-center gap-1 px-1.5 xl:px-2 py-0.5 rounded text-[10px] xl:text-[11px] font-mono border cursor-pointer whitespace-nowrap {bugInjected
-                ? 'border-emeraldOk/40 bg-emeraldOk/10 text-emeraldOk hover:bg-emeraldOk/20'
-                : 'border-crimsonErr/35 bg-crimsonErr/[0.08] text-crimsonErr hover:bg-crimsonErr/15 hover:border-crimsonErr/55'}"
+              title={isCustomFile ? 'Inject Bug is available on built-in templates' : undefined}
+              class="clause-btn-secondary inline-flex items-center gap-1 px-1.5 xl:px-2 py-0.5 rounded text-[10px] xl:text-[11px] font-mono border whitespace-nowrap {isCustomFile
+                ? 'border-hairline bg-elevated text-[#475569] opacity-55 cursor-not-allowed'
+                : bugInjected
+                  ? 'border-emeraldOk/40 bg-emeraldOk/10 text-emeraldOk hover:bg-emeraldOk/20 cursor-pointer'
+                  : 'border-crimsonErr/35 bg-crimsonErr/[0.08] text-crimsonErr hover:bg-crimsonErr/15 hover:border-crimsonErr/55 cursor-pointer'}"
             >
               <span>{bugInjected ? 'Restore Clean' : 'Inject Bug'}</span>
               <span class="hidden xl:inline">{bugInjected ? 'Contract' : '(Break Invariant)'}</span>
@@ -703,7 +764,7 @@
                 </div>
               {:else if verifyResult.verdict === 'Verified'}
                 <div data-testid="z3-verified-box" class="clause-card p-2.5 rounded-md bg-emeraldOk/[0.08] border border-emeraldOk/30 flex items-center justify-between gap-2">
-                  <span class="text-[#D1FAE5] text-[11.5px] leading-snug">{template.invariantNote}</span>
+                  <span class="text-[#D1FAE5] text-[11.5px] leading-snug">{effectiveInvariantNote}</span>
                   <span class="font-mono text-[10px] text-emeraldOk shrink-0 tabular">{verifyResult.durationMs}ms</span>
                 </div>
               {:else}
@@ -726,10 +787,10 @@
                   {apiMode === 'offline' ? 'Local Simulator Mode (API unreachable)' : 'Ready for Z3 Proof'}
                 </span>
                 <span class="font-mono text-[9.5px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-elevated text-[#94A3B8] border border-hairline">
-                  {bugInjected ? 'BUGGY SOURCE' : 'CLEAN TEMPLATE'}
+                  {isCustomFile ? 'CUSTOM CONTRACT' : bugInjected ? 'BUGGY SOURCE' : 'CLEAN TEMPLATE'}
                 </span>
               </div>
-              <p class="text-[11.5px] text-[#94A3B8] leading-relaxed">{template.invariantNote}</p>
+              <p class="text-[11.5px] text-[#94A3B8] leading-relaxed">{effectiveInvariantNote}</p>
               <p class="text-[10.5px] font-mono text-[#5B677D] leading-relaxed">
                 Click <span class="text-amberAccent">Compile &amp; Verify</span> to invoke real <code class="text-cyanCtx">pruv</code> + <code class="text-cyanCtx">z3</code>, or open Debugger for deterministic offline stepping.
               </p>

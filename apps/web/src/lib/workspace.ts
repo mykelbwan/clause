@@ -1,4 +1,182 @@
-import { TEMPLATES, encodeOpeningHex } from '@clause/abi3';
+import {
+  ABI_VERSION,
+  NOOP_INSTRUCTION,
+  OPENING_MAGIC,
+  PROGRAM_STEPS,
+  SAMPLE_ADDRESSES,
+  TEMPLATES,
+  buildRules,
+  encodeOpeningHex,
+  isCanonicalU64,
+  parseCanonicalU64,
+  type DecodedOpening,
+  type TemplateParamDef
+} from '@clause/abi3';
+
+export const CUSTOM_PRESET_ID = 'custom' as const;
+
+export interface NewContractSkeleton {
+  source: string;
+  cursorOffset: number;
+  defaultParams: Record<string, string>;
+}
+
+const VALID_ADDRESS_RE = /^o1[023456789acdefghjklmnpqrstuvwxyz]{20,80}$/;
+
+function formatParamLabel(name: string): string {
+  return name
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function inferParamUnit(name: string, type: 'u64' | 'bool' | 'address'): TemplateParamDef['unit'] {
+  if (type === 'address') return 'address';
+  if (type === 'bool') return undefined;
+  if (/height|deadline|unlock|recover_at|mature_at|period|due/i.test(name)) return 'block';
+  if (/fee|payout|budget|payment|amount|retained|micronoid|balance|tranche|reserve/i.test(name)) return 'μNOID';
+  return undefined;
+}
+
+function stripLineComment(line: string): string {
+  const idx = line.indexOf('//');
+  return idx >= 0 ? line.slice(0, idx) : line;
+}
+
+/**
+ * Derive a valid PascalCase `.pruv` contract identifier from a filename.
+ * Falls back to `CustomContract` if empty or starting with a non-letter.
+ */
+export function deriveContractNameFromFilename(fileName: string): string {
+  const base = fileName
+    .trim()
+    .split(/[\\/]/)
+    .pop() ?? '';
+  const stem = base.replace(/\.pruv$/i, '');
+  const segments = stem.split(/[^a-zA-Z0-9]+/).filter(Boolean);
+  if (segments.length === 0) return 'CustomContract';
+
+  const pascal = segments
+    .map((seg) => {
+      if (seg.length === 1) return seg.toUpperCase();
+      if (/^[A-Z]+$/.test(seg)) {
+        return seg.charAt(0) + seg.slice(1).toLowerCase();
+      }
+      return seg.charAt(0).toUpperCase() + seg.slice(1);
+    })
+    .join('');
+
+  if (!/^[A-Za-z][A-Za-z0-9]*$/.test(pascal)) {
+    return 'CustomContract';
+  }
+  return pascal;
+}
+
+/**
+ * Generate a clean empty `.pruv` contract shell for a new workspace file.
+ */
+export function buildNewContractSkeleton(fileName: string): NewContractSkeleton {
+  const contractName = deriveContractNameFromFilename(fileName);
+  const indent = '    ';
+  const prefix = `contract ${contractName} {\n${indent}`;
+  const suffix = `\n}`;
+
+  return {
+    source: `${prefix}${suffix}`,
+    cursorOffset: prefix.length,
+    defaultParams: {}
+  };
+}
+
+/**
+ * Extract `param` declarations directly from `.pruv` source so the PARAMETERS dock
+ * always reflects the active file rather than a stale template definition.
+ */
+export function parseParamDefsFromSource(
+  source: string,
+  templateParamDefs?: ReadonlyArray<TemplateParamDef>
+): TemplateParamDef[] {
+  const byName = new Map<string, TemplateParamDef>();
+  if (templateParamDefs) {
+    for (const def of templateParamDefs) {
+      byName.set(def.name, def);
+    }
+  }
+
+  const seen = new Set<string>();
+  const defs: TemplateParamDef[] = [];
+  for (const line of source.split(/\r?\n/)) {
+    const code = stripLineComment(line);
+    const match = code.match(/\bparam\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(u64|bool|address)\b/);
+    if (!match) continue;
+    const name = match[1]!;
+    const type = match[2] as 'u64' | 'bool' | 'address';
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const existing = byName.get(name);
+    if (existing && existing.type === type) {
+      defs.push(existing);
+    } else {
+      defs.push({
+        name,
+        label: formatParamLabel(name),
+        type,
+        unit: inferParamUnit(name, type)
+      });
+    }
+  }
+  return defs;
+}
+
+function safeAddressParam(raw: string | boolean | undefined, fallback: string): string {
+  return typeof raw === 'string' && VALID_ADDRESS_RE.test(raw) ? raw : fallback;
+}
+
+function safeU64Param(raw: string | boolean | undefined, fallback: bigint): bigint {
+  if (typeof raw !== 'string' || !isCanonicalU64(raw)) return fallback;
+  try {
+    return parseCanonicalU64(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Build a neutral empty 16-`keep`-slot preview opening for uncompiled custom workspace files
+ * so the right-hand disassembly panel never displays a previous template's instructions.
+ */
+export function buildEmptyCustomOpening(params: Record<string, string | boolean>): DecodedOpening {
+  const authority = safeAddressParam(params.authority, SAMPLE_ADDRESSES.spending);
+  const recipient = safeAddressParam(params.recipient, SAMPLE_ADDRESSES.recipient);
+  const program = Array.from({ length: PROGRAM_STEPS }, () => ({
+    ...NOOP_INSTRUCTION,
+    predicate: { ...NOOP_INSTRUCTION.predicate }
+  }));
+
+  return {
+    magic: OPENING_MAGIC,
+    abiVersion: ABI_VERSION,
+    program,
+    state: [0n, 0n],
+    claimAuthority: authority,
+    recoveryAuthority: authority,
+    deadline: safeU64Param(params.deadline, 450_000n),
+    claimRecipient: recipient,
+    recoveryRecipient: recipient,
+    rules: buildRules({
+      maxFee: safeU64Param(params.max_fee, 1_000_000n),
+      minRetained: 0n,
+      maxPayout: safeU64Param(params.max_payout, 10_000_000n),
+      claimCanContinue: true,
+      claimCanClose: false,
+      recoveryCanContinue: false,
+      recoveryCanClose: true,
+      unrestrictedPayoutRecipient: false
+    }),
+    activeInstructionCount: 0
+  };
+}
 
 export interface WorkspaceContractFile {
   id: string;
@@ -113,7 +291,8 @@ export function addContractFile(
   const sourceContractId = cloneProfilesFromId ?? ws.activeFileId;
   const sourceFile = ws.files.find((f) => f.id === sourceContractId);
   const sourceProfiles = ws.profiles.filter((p) => p.contractId === sourceContractId);
-  const samePreset = sourceFile?.presetId === presetId;
+  const cloneOtherProfiles =
+    Boolean(cloneProfilesFromId) || (presetId !== CUSTOM_PRESET_ID && sourceFile?.presetId === presetId);
 
   const newProfiles: WorkspaceParamProfile[] = [];
   let activeProfileId = '';
@@ -127,7 +306,7 @@ export function addContractFile(
         id: pid,
         name: sp.name,
         contractId: fileId,
-        params: isCurrent || !samePreset ? { ...params } : { ...sp.params },
+        params: isCurrent || !cloneOtherProfiles ? { ...params } : { ...sp.params },
         updatedAt: now
       });
     }

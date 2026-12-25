@@ -1,20 +1,42 @@
-# Clause — Parano1d ABI 3 Contract IDE
+# Clause: Parano1d ABI 3 contract IDE
 
-**Clause** is a browser-based IDE, Z3 `QF_BV` formal verifier, deterministic 16-instruction step debugger, and 699-byte `NOIDOBJ3` opening decompiler for **Parano1d ABI 3 proof-native contracts**.
+Clause is a browser-based IDE, Z3 `QF_BV` formal verifier, deterministic 16-instruction step debugger, and 699-byte `NOIDOBJ3` opening decompiler for Parano1d ABI 3 proof-native contracts.
 
-![Clause — Parano1d ABI 3 Contract IDE](docs/clause-ide.png)
+![Clause: Parano1d ABI 3 contract IDE](docs/clause-ide.png)
 
-## Core Capabilities
+## What it does
 
-- **Multi-File Workspace & CodeMirror 6 Editor:** Edit `.pruv` contracts with syntax highlighting, diagnostics, `dev` / `mainnet` parameter profiles, line-to-instruction hover linking, lossless `μNOID` → `NOID` inline hints, and opcode-cost inlay hints (`+2 ops`, `+1 op`).
-- **Formal Verification & Native Encoding:** Wraps real `pruv` and `z3 -in -smt2` (`QF_BV`) to verify feasibility (`Query 1`) and negated postconditions (`Query 2`, with `(get-model)` counterexample extraction), plus the Rust `clause-encoder` binary (pinned to `ignotusnemo/parano1d` commit `6a483f5d9510a7cceec9dbc9df73793f5eda38d2`) to produce canonical 699-byte `NOIDOBJ3` openings, `o1…` addresses, `code_id`, and `state_hex`.
-- **16-Instruction Deterministic Step Debugger & Lifecycle Timeline:** Step through all 16 fixed ABI 3 slots offline using `@clause/abi3`, inspect register mutations and preflight checks, and simulate the full contract lifecycle across **6 templates × 5 scenarios (30 total)** — `Spending Budget`, `Timelocked Vault`, `Refundable Payment`, `Allowance Wallet`, `Recurring Payment`, and `Tranche Vesting` (each with an `Inject Bug` variant).
-- **Security Audit Drawer:** Deterministic boundary checks covering Deadline Boundary, Fee Ceiling, Arithmetic Extremes, Recovery Reachability, and Terminal Close Semantics, with one-click jump into the Step Debugger.
-- **699-Byte `NOIDOBJ3` Decompiler:** Decodes raw 1,398-hex-char openings client-side into a segmented byte map, plain-English live rights, authorities, policy caps, mode flags, and all 16 instructions.
-- **Desktop Wallet Interop (`parano1d-contract` v1):** Exports and strictly validates exact 5-key `parano1d-contract` v1 files (`format`, `version`, `name`, `opening_hex`, `proof`) compatible with the Parano1d desktop wallet (`F7 → Open file`).
-- **GitHub Import & Shareable Snapshots:** Imports `.pruv`, params, and opening files from `github.com` URLs or `owner/repo[/subpath][@ref]` shorthand (up to 25 files, 128 KiB per file, including the `ignotusnemo/parano1d/noid_pruv/examples` preset), and encodes workspace state into URL-safe `#s=z.…` (`deflate-raw`) snapshots with an `#s=r.…` base64url fallback.
+### Editor and workspace
 
-## Architecture & Security
+The multi-file workspace runs on CodeMirror 6 and supports `.pruv` contracts with syntax highlighting, diagnostics, `dev` and `mainnet` parameter profiles, line-to-instruction hover linking, lossless `μNOID` to `NOID` inline hints, and opcode-cost inlay hints (`+2 ops`, `+1 op`).
+
+You can import `.pruv`, params, and opening files from `github.com` URLs or `owner/repo[/subpath][@ref]` shorthand (up to 25 files, 128 KiB per file), including the `ignotusnemo/parano1d/noid_pruv/examples` preset. Workspace state can also be encoded into URL-safe `#s=z.…` (`deflate-raw`) snapshots, with an `#s=r.…` base64url fallback.
+
+### Formal verification and native encoding
+
+Clause wraps `pruv` and `z3 -in -smt2` (`QF_BV`) to verify feasibility (`Query 1`) and negated postconditions (`Query 2`, with `(get-model)` counterexample extraction). It also wraps the Rust `clause-encoder` binary, pinned to `ignotusnemo/parano1d` commit `6a483f5d9510a7cceec9dbc9df73793f5eda38d2`, to produce canonical 699-byte `NOIDOBJ3` openings, `o1…` addresses, `code_id`, and `state_hex`.
+
+### Step debugger, lifecycle timeline, and security audit
+
+The deterministic debugger steps through all 16 fixed ABI 3 slots offline using `@clause/abi3`. You can inspect register mutations and preflight checks, and simulate the full contract lifecycle across 6 templates and 5 scenarios (30 total): Spending Budget (`budget.pruv`), `Timelocked Vault`, `Refundable Payment`, `Allowance Wallet`, `Recurring Payment`, and `Tranche Vesting`, each with an `Inject Bug` variant.
+
+A Security Audit drawer runs deterministic boundary checks for Deadline Boundary, Fee Ceiling, Arithmetic Extremes, Recovery Reachability, and Terminal Close Semantics, with one-click jumps into the Step Debugger.
+
+### `NOIDOBJ3` decompiler and wallet export
+
+The 699-byte `NOIDOBJ3` decompiler decodes raw 1,398-hex-char openings client-side into a segmented byte map, plain-English live rights, authorities, policy caps, mode flags, and all 16 instructions. It also includes an optional one-click Explain with AI hook.
+
+Tab 4 (`Export & Node`) displays `code_id` (program hash) alongside the Poseidon2b commitment `o1…` address and 699-byte `opening_hex`. From there you can export the exact 5-key `parano1d-contract` v1 `.json` format (`format`, `version`, `name`, `opening_hex`, `proof`) for the Parano1d desktop wallet (`F7 → Open file`), or use the opt-in Local Owner Mode controls.
+
+## Client-side AI assistant (BYOK)
+
+Clause includes an optional BYOK AI assistant behind the top-bar `AI` button. It is lazy-loaded on demand (`0` initial bundle preload) and talks directly from the browser to OpenRouter, OpenAI, Anthropic, Google Gemini, or a Custom / Local Ollama endpoint with no server-side key storage.
+
+Remember key is off by default, keeping keys in session memory only unless you opt in. Secrets are redacted from diagnostics and logs, and AI keys and settings are excluded from `#s=z.…` share URLs. Available models are fetched dynamically using your API key (or local Ollama `/v1/models` and `/api/tags`), with a manual model ID fallback.
+
+You can use the assistant to draft or edit `.pruv` contracts, fix compiler or Z3 counterexamples, audit ABI 3 traps, or explain decoded 699-byte `NOIDOBJ3` openings. Every proposed code or parameter edit is checked against `pruv` and Z3 (with up to 2 auto-repair passes) and shown as a reviewable diff with Apply Diff and Revert controls. It never overwrites the editor silently.
+
+## Architecture and security
 
 ```text
 clause/
@@ -24,22 +46,39 @@ clause/
 └── tools/clause-encoder   # Rust encoder linking noid_poseidon2b + noid_tx at pinned parano1d rev 6a483f5d
 ```
 
-- **Zero-Node Default:** Editing, 699-byte `NOIDOBJ3` decoding, deterministic stepping, security auditing, `parano1d-contract` v1 import/export, and `#s=z.…` permalinks run 100% client-side with zero database and no Parano1d node required.
-- **Sandboxed Verification API:** `apps/api` spawns `pruv`, `z3`, and `clause-encoder` with `shell: false`, isolated per-request `fs.mkdtemp` directories (`0600` files) removed in `finally`, a default concurrency semaphore of `2` jobs (`1` concurrent Z3 job), an in-memory per-IP rate limit of `60` POST requests/minute, a `64 KiB` body/source cap on compiler routes (`2,237,632` bytes on `/api/rpc-proxy`; `128 KiB` stdin cap in `clause-encoder`; `2 MiB` output buffer cap), and bounded timeouts (`30s` `pruv`/`z3` & proxy upstream with `redirect: "manual"`, `10s` `clause-encoder`).
-- **Lossless `u64` Handling:** Amounts (`μNOID`), heights, counters, and immediates use `BigInt` internally. Clause API routes (`/api/compile`, `/api/verify`, `/api/smt`, `/api/encode`) strictly reject raw JSON numbers and require canonical decimal strings (`"0"`..`"18446744073709551615"`). For live `parano1d` `paranoid_createObject` calls, `toCreateObjectRpcPayload` + `serializeJsonLossless` wrap `{ kind: "custom_program", definition: { ... } }`, keep `state` and `program[].immediate` as quoted canonical decimal strings, and emit policy fields (`deadline_height`, `max_fee_micronoid`, `max_payout_micronoid`, `min_retained_micronoid`) as lossless unquoted JSON `u64` integers.
-- **BYO-RPC Security Model:**
-  - **Read-Only Allowlist (default):** `paranoid_getContractProtocol`, `paranoid_createObject`, `paranoid_getObjectStatus`, `paranoid_getObjectInstances`, `paranoid_verifyReceipt`, and `paranoid_verifyObjectReceipt`.
-  - **Local Owner Mode (opt-in, loopback only):** Requires explicitly enabling Local Owner Mode and targeting `127.0.0.1`, `localhost`, or `[::1]`. Unlocks only `paranoid_walletWatchObject`, `paranoid_walletFundObject`, `paranoid_previewObjectCall`, and `paranoid_walletCallObject` (bound to all 4 `expected_*` review guards from preview: `expected_txid`, `expected_call_height`, `expected_authority`, `expected_recovery`).
-  - **Proxy Guardrails:** `POST /api/rpc-proxy` is disabled (`403`) unless `CLAUSE_ENABLE_LOCAL_RPC_PROXY=1`, strictly requires a loopback target with an explicit port (`1..65535`), rejects embedded credentials, query strings, hashes, non-root paths, and batch JSON-RPC arrays, and allowlists only the 10 methods listed above. General wallet spend methods remain permanently blocked.
-  - **Receipt Bounds:** Client-side validation caps payment receipts at `131,072` bytes (`128 KiB`), contract call receipts at `1,110,624` bytes, and HTTP bodies at `2,237,632` bytes.
+### Zero-node default
 
-## How to Run
+Editing, 699-byte `NOIDOBJ3` decoding, deterministic stepping, security auditing, `parano1d-contract` v1 import/export, and `#s=z.…` permalinks run 100% client-side with no database and no Parano1d node required.
 
-### 1. Local Native (`pnpm` / `npm`)
+### Sandboxed verification API
 
-Requires **Node `>=22.0.0`** and **`pnpm@12.15.0`**. Live compilation, formal verification, and encoding additionally require `pruv`, `z3`, and `clause-encoder` (`cargo build --release` in `tools/clause-encoder`).
+`apps/api` spawns `pruv`, `z3`, and `clause-encoder` with `shell: false` inside isolated per-request `fs.mkdtemp` directories (`0600` files) that are removed in `finally`. Concurrency defaults to a semaphore of `2` jobs (`1` concurrent Z3 job), with an in-memory per-IP rate limit of `60` POST requests per minute.
 
-**Development mode** (runs `@clause/api` on `:8787` and `@clause/web` on `:5173`, proxying `/api` to `http://127.0.0.1:8787`):
+Payload and execution limits are capped across the stack: `64 KiB` body/source on compiler routes, `2,237,632` bytes on `/api/rpc-proxy`, `128 KiB` stdin in `clause-encoder`, and `2 MiB` output buffers. Timeouts are bounded to `30s` for `pruv`, `z3`, and proxy upstream requests (with `redirect: "manual"`), and `10s` for `clause-encoder`.
+
+### Lossless `u64` handling
+
+Amounts (`μNOID`), heights, counters, and immediates use `BigInt` internally. Clause API routes (`/api/compile`, `/api/verify`, `/api/smt`, `/api/encode`) reject raw JSON numbers and require canonical decimal strings (`"0"`..`"18446744073709551615"`).
+
+For live `parano1d` `paranoid_createObject` calls, `toCreateObjectRpcPayload` and `serializeJsonLossless` wrap `{ kind: "custom_program", definition: { ... } }`, keep `state` and `program[].immediate` as quoted canonical decimal strings, and emit policy fields (`deadline_height`, `max_fee_micronoid`, `max_payout_micronoid`, `min_retained_micronoid`) as lossless unquoted JSON `u64` integers.
+
+### BYO-RPC security model
+
+The default read-only allowlist permits only `paranoid_getContractProtocol`, `paranoid_createObject`, `paranoid_getObjectStatus`, `paranoid_getObjectInstances`, `paranoid_verifyReceipt`, and `paranoid_verifyObjectReceipt`.
+
+Local Owner Mode is opt-in and restricted to loopback targets (`127.0.0.1`, `localhost`, or `[::1]`). Enabling it unlocks only `paranoid_walletWatchObject`, `paranoid_walletFundObject`, `paranoid_previewObjectCall`, and `paranoid_walletCallObject`, bound to all 4 `expected_*` review guards from preview (`expected_txid`, `expected_call_height`, `expected_authority`, `expected_recovery`).
+
+`POST /api/rpc-proxy` returns `403` unless `CLAUSE_ENABLE_LOCAL_RPC_PROXY=1`. When enabled, it requires a loopback target with an explicit port (`1..65535`), rejects embedded credentials, query strings, hashes, non-root paths, and batch JSON-RPC arrays, and allowlists only the 10 methods above. General wallet spend methods remain permanently blocked.
+
+Client-side receipt validation caps payment receipts at `131,072` bytes (`128 KiB`), contract call receipts at `1,110,624` bytes, and HTTP bodies at `2,237,632` bytes.
+
+## How to run
+
+### 1. Local native (`pnpm` / `npm`)
+
+You need Node `>=22.0.0` and `pnpm@12.15.0`. Live compilation, formal verification, and encoding also require `pruv`, `z3`, and `clause-encoder` (`cargo build --release` in `tools/clause-encoder`).
+
+Development mode runs `@clause/api` on `:8787` and `@clause/web` on `:5173`, proxying `/api` to `http://127.0.0.1:8787`:
 
 ```bash
 pnpm install
@@ -47,7 +86,7 @@ pnpm dev
 # CLAUSE_ENABLE_LOCAL_RPC_PROXY=1 pnpm dev
 ```
 
-**Built single-origin local mode** (optionally enable the loopback RPC proxy via `start:local` or `CLAUSE_ENABLE_LOCAL_RPC_PROXY=1`):
+For built single-origin local mode, optionally enable the loopback RPC proxy via `start:local` or `CLAUSE_ENABLE_LOCAL_RPC_PROXY=1`:
 
 ```bash
 pnpm build
@@ -65,22 +104,22 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787) in your browser (not `http:/
 
 ### 2. Docker
 
-The multi-stage `Dockerfile` builds pinned `pruv`, `clause-encoder`, `@clause/abi3`, `@clause/api`, and the static `@clause/web` bundle, then runs them with Debian `z3` under a non-root `clause` user sized for a `512 MiB` memory limit.
+The multi-stage `Dockerfile` builds pinned `pruv`, `clause-encoder`, `@clause/abi3`, `@clause/api`, and the static `@clause/web` bundle, then runs them with Debian `z3` under a non-root `clause` user within a `512 MiB` memory limit.
 
-**Standard zero-node container** (recommended default):
+Standard zero-node container (recommended default):
 
 ```bash
 docker build -t clause:local .
 docker run --rm -p 127.0.0.1:8787:8787 --memory=512m clause:local
 ```
 
-Or via Docker Compose (`docker-compose.yml`, binds `127.0.0.1:8787:8787` with `mem_limit: 512m`):
+Or via Docker Compose (`docker-compose.yml`, which binds `127.0.0.1:8787:8787` with `mem_limit: 512m`):
 
 ```bash
 docker compose up -d --build
 ```
 
-**Linux local-node mode** (connects the loopback RPC proxy to a `parano1d` node running on the host, e.g. `http://127.0.0.1:9601`):
+Linux local-node mode connects the loopback RPC proxy to a `parano1d` node running on the host (for example, `http://127.0.0.1:9601`):
 
 ```bash
 docker run --rm --network host -e CLAUSE_ENABLE_LOCAL_RPC_PROXY=1 --memory=512m clause:local
@@ -88,9 +127,9 @@ docker run --rm --network host -e CLAUSE_ENABLE_LOCAL_RPC_PROXY=1 --memory=512m 
 
 Open [http://127.0.0.1:8787](http://127.0.0.1:8787) in your browser (not `http://0.0.0.0:8787`).
 
-> **Local Node & CORS Note:** `parano1d` rejects browser CORS `OPTIONS` preflights (`403`), so direct browser-to-node RPC from a standard browser session is blocked. Local browser-to-node workflows require enabling the opt-in loopback proxy (`CLAUSE_ENABLE_LOCAL_RPC_PROXY=1` on `POST /api/rpc-proxy`). Hosted and cloud deployments must keep `CLAUSE_ENABLE_LOCAL_RPC_PROXY` disabled and remain zero-node by default (unless pointed at a CORS-enabled read-only RPC gateway).
+> Note on local nodes and CORS: `parano1d` rejects browser CORS `OPTIONS` preflights (`403`), so direct browser-to-node RPC from a standard browser session is blocked. Local browser-to-node workflows require enabling the opt-in loopback proxy (`CLAUSE_ENABLE_LOCAL_RPC_PROXY=1` on `POST /api/rpc-proxy`). Hosted and cloud deployments must keep `CLAUSE_ENABLE_LOCAL_RPC_PROXY` disabled and stay zero-node by default unless pointed at a CORS-enabled read-only RPC gateway.
 
-## Environment Variables
+## Environment variables
 
 | Variable | Package | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -107,7 +146,7 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787) in your browser (not `http:/
 | `VITE_API_URL` | `apps/web` | `""` (same-origin `/api`) | Optional explicit API origin for static builds (`VITE_API_BASE_URL` also accepted) |
 | `VITE_API_PROXY_TARGET` | `apps/web` | `http://127.0.0.1:8787` | Dev/preview proxy target for `/api` |
 
-## Verification Commands
+## Verification commands
 
 ```bash
 pnpm -r typecheck
@@ -115,3 +154,11 @@ pnpm -r test
 pnpm -r build
 pnpm --filter @clause/web test:e2e
 ```
+
+| Suite | Command | Coverage |
+| :--- | :--- | :--- |
+| `@clause/abi3` unit tests | `pnpm --filter @clause/abi3 test` | `63` tests (`7` files) |
+| `@clause/api` unit tests | `pnpm --filter @clause/api test` | `18` tests (`3` files) |
+| `@clause/web` unit tests | `pnpm --filter @clause/web test` | `120` tests (`11` files) |
+| Total unit tests | `pnpm -r test` | `201` tests (`21` files) |
+| Playwright E2E tests | `pnpm --filter @clause/web test:e2e` | `25` tests (`6` AI + `19` IDE/workbench) |

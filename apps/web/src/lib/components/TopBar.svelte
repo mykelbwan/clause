@@ -3,6 +3,7 @@
 
   interface Props {
     selectedPresetId: string;
+    customFileLabel?: string | null;
     opCount: number;
     stateUsed: number;
     scratchUsed: number;
@@ -23,6 +24,7 @@
 
   let {
     selectedPresetId,
+    customFileLabel = null,
     opCount,
     stateUsed,
     scratchUsed,
@@ -42,6 +44,9 @@
   }: Props = $props();
 
   const opsLabel = $derived(`${String(opCount).padStart(2, '0')} / 16`);
+
+  const CUSTOM_OPTION_VALUE = '__custom__';
+  const selectValue = $derived(customFileLabel ? CUSTOM_OPTION_VALUE : selectedPresetId);
 
   const TEMPLATE_SHORT_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
     budget: 'Spending Budget'
@@ -89,10 +94,16 @@
       <select
         id="preset-select"
         data-testid="preset-select"
-        value={selectedPresetId}
-        onchange={(e) => onselectpreset((e.currentTarget as HTMLSelectElement).value)}
+        value={selectValue}
+        onchange={(e) => {
+          const nextId = (e.currentTarget as HTMLSelectElement).value;
+          if (nextId !== CUSTOM_OPTION_VALUE) onselectpreset(nextId);
+        }}
         class="clause-btn-secondary bg-elevated hover:bg-[#1A212E] border border-hairline hover:border-hairlineHover rounded-md px-1.5 xl:px-2.5 py-1.5 sm:py-1 text-[11px] xl:text-xs font-mono text-[#F1F5F9] focus:outline-none focus:border-amberAccent cursor-pointer min-w-[84px] max-w-[132px] sm:max-w-[180px] lg:max-w-[156px] xl:max-w-[260px] 2xl:max-w-[290px] truncate"
       >
+        {#if customFileLabel}
+          <option value={CUSTOM_OPTION_VALUE} disabled>{customFileLabel}</option>
+        {/if}
         {#each TEMPLATES as tpl}
           <option value={tpl.id}>{tpl.filename} — {getTemplateShortLabel(tpl.id, tpl.shortLabel)}</option>
         {/each}

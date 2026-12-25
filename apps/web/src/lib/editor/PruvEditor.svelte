@@ -1,8 +1,8 @@
 <script lang="ts">
   import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-  import { lintGutter, linter, type Diagnostic } from '@codemirror/lint';
-  import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
+  import { lintGutter, linter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
+  import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction } from '@codemirror/state';
   import {
     Decoration,
     EditorView,
@@ -28,6 +28,8 @@
 
   interface Props {
     value: string;
+    fileKey?: string;
+    focusRequest?: { seq: number; cursorOffset?: number } | null;
     params?: Record<string, string | boolean>;
     diagnostics?: ApiDiagnostic[];
     lineToSlots?: Record<number, number[]>;
@@ -43,6 +45,8 @@
 
   let {
     value = $bindable(''),
+    fileKey = '',
+    focusRequest = null,
     params = {},
     diagnostics = [],
     lineToSlots = {},
@@ -59,12 +63,25 @@
   let containerEl: HTMLDivElement | null = null;
   let view: EditorView | null = null;
   let ignoreExternalUpdate = false;
+  let lastFileKey = '';
+  let lastFocusSeq = 0;
+  let lastParamsKey = '';
+  let lintSeq = 0;
+  let lastCommittedDiagnostics: Diagnostic[] = [];
   let latestParams: Record<string, string | boolean> = {};
   let latestDiagnostics: ApiDiagnostic[] = [];
   let latestLiveLint = true;
   let latestLineToSlots: Record<number, number[]> = {};
   let latestReferenceSource: string | undefined = undefined;
   let latestShowInlayHints = true;
+
+  function serializeParams(p: Record<string, string | boolean>): string {
+    return JSON.stringify(
+      Object.keys(p)
+        .sort()
+        .map((k) => [k, p[k]])
+    );
+  }
 
   class InlayBadgeWidget extends WidgetType {
     readonly text: string;
@@ -94,6 +111,7 @@
 
   const setHighlights = StateEffect.define<{ linked: number[]; errors: number[] }>();
   const setInlayHints = StateEffect.define<InlayHint[]>();
+  const triggerRelint = StateEffect.define<void>();
 
   const lineHighlightField = StateField.define<DecorationSet>({
     create() {
@@ -241,8 +259,10 @@
 
   const pruvLiveLinter = linter(
     async (editorView): Promise<Diagnostic[]> => {
+      const reqSeq = ++lintSeq;
       const docText = editorView.state.doc.toString();
-      const staticDiags = runStaticChecks(docText, latestParams).map((d) => ({
+      const currentParams = latestParams;
+      const staticDiags = runStaticChecks(docText, currentParams).map((d) => ({
         from: d.from,
         to: d.to,
         severity: d.severity,
@@ -253,7 +273,8 @@
       let apiDiags: Diagnostic[] = [];
       if (latestLiveLint && docText.trim().length > 0) {
         try {
-          const res = await compileContract(docText, latestParams);
+          const res = await compileContract(docText, currentParams);
+          if (reqSeq !== lintSeq) return lastCommittedDiagnostics;
           if (!res.ok) {
             const rawDiags =
               res.diagnostics && res.diagnostics.length > 0
@@ -271,6 +292,7 @@
             onlivediagnostics?.([]);
           }
         } catch {
+          if (reqSeq !== lintSeq) return lastCommittedDiagnostics;
           // Offline mode: fall back to any parent-provided diagnostics + instant static checks
           apiDiags = mapApiDiagnosticsToLint(docText, latestDiagnostics).map((d) => ({
             from: d.from,
@@ -290,24 +312,31 @@
         }));
       }
 
-      return [...staticDiags, ...apiDiags];
+      if (reqSeq !== lintSeq) return lastCommittedDiagnostics;
+      const next = [...staticDiags, ...apiDiags];
+      lastCommittedDiagnostics = next;
+      return next;
     },
-    { delay: 400 }
+    {
+      delay: 400,
+      needsRefresh: (update) =>
+        update.transactions.some((tr) => tr.effects.some((e) => e.is(triggerRelint)))
+    }
   );
 
   const editableComp = new Compartment();
 
-  onMount(() => {
-    if (!containerEl) return;
-    latestParams = params;
-    latestDiagnostics = diagnostics;
-    latestLiveLint = liveLintEnabled;
-    latestLineToSlots = lineToSlots;
-    latestReferenceSource = referenceSource;
-    latestShowInlayHints = showInlayHints;
+  function clampOffset(offset: number, docLen: number): number {
+    if (!Number.isFinite(offset)) return 0;
+    return Math.max(0, Math.min(docLen, Math.floor(offset)));
+  }
 
-    const state = EditorState.create({
-      doc: value,
+  function createEditorState(docText: string, anchorOffset?: number): EditorState {
+    const clampedAnchor =
+      anchorOffset !== undefined ? clampOffset(anchorOffset, docText.length) : undefined;
+    return EditorState.create({
+      doc: docText,
+      selection: clampedAnchor !== undefined ? { anchor: clampedAnchor } : undefined,
       extensions: [
         lineNumbers(),
         lintGutter(),
@@ -417,7 +446,20 @@
         )
       ]
     });
+  }
 
+  onMount(() => {
+    if (!containerEl) return;
+    latestParams = params;
+    lastParamsKey = serializeParams(params);
+    latestDiagnostics = diagnostics;
+    latestLiveLint = liveLintEnabled;
+    latestLineToSlots = lineToSlots;
+    latestReferenceSource = referenceSource;
+    latestShowInlayHints = showInlayHints;
+    lastFileKey = fileKey;
+
+    const state = createEditorState(value);
     view = new EditorView({ state, parent: containerEl });
     applyDecorations(highlightedLines, errorLines);
     applyInlays(value, lineToSlots, showInlayHints, referenceSource);
@@ -449,10 +491,6 @@
   }
 
   $effect(() => {
-    latestParams = params;
-  });
-
-  $effect(() => {
     latestDiagnostics = diagnostics;
   });
 
@@ -473,14 +511,70 @@
   });
 
   $effect(() => {
+    const nextFileKey = fileKey;
     const nextValue = value;
-    if (!view || ignoreExternalUpdate) return;
+    if (!view) return;
+
+    if (nextFileKey && nextFileKey !== lastFileKey) {
+      lastFileKey = nextFileKey;
+      lastParamsKey = serializeParams(params);
+      lintSeq += 1;
+      lastCommittedDiagnostics = [];
+      ignoreExternalUpdate = false;
+      const anchor =
+        focusRequest && focusRequest.seq !== lastFocusSeq ? focusRequest.cursorOffset : undefined;
+      view.setState(createEditorState(nextValue, anchor));
+      applyDecorations(highlightedLines, errorLines);
+      applyInlays(nextValue, lineToSlots, showInlayHints, referenceSource);
+      return;
+    }
+
+    if (ignoreExternalUpdate) return;
     const current = view.state.doc.toString();
     if (current !== nextValue) {
       view.dispatch({
-        changes: { from: 0, to: current.length, insert: nextValue }
+        changes: { from: 0, to: current.length, insert: nextValue },
+        annotations: Transaction.addToHistory.of(false)
       });
     }
+  });
+
+  $effect(() => {
+    latestParams = params;
+    const nextKey = serializeParams(params);
+    if (!view) {
+      lastParamsKey = nextKey;
+      return;
+    }
+    if (nextKey !== lastParamsKey) {
+      lastParamsKey = nextKey;
+      view.dispatch({ effects: triggerRelint.of(undefined) });
+    }
+  });
+
+  $effect(() => {
+    const req = focusRequest;
+    if (!view || !req || req.seq === lastFocusSeq) return;
+    lastFocusSeq = req.seq;
+    const targetOffset = req.cursorOffset;
+    const targetValue = value;
+    requestAnimationFrame(() => {
+      if (!view) return;
+      if (view.state.doc.toString() !== targetValue) {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: targetValue },
+          annotations: Transaction.addToHistory.of(false)
+        });
+      }
+      if (targetOffset !== undefined) {
+        const anchor = clampOffset(targetOffset, view.state.doc.length);
+        view.dispatch({
+          selection: { anchor },
+          scrollIntoView: true
+        });
+      }
+      view.focus();
+    });
   });
 
   $effect(() => {
@@ -491,6 +585,24 @@
     applyInlays(value, lineToSlots, showInlayHints, referenceSource);
   });
 
+  export function focus(cursorOffset?: number) {
+    if (!view) return;
+    if (view.state.doc.toString() !== value) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: value },
+        annotations: Transaction.addToHistory.of(false)
+      });
+    }
+    if (cursorOffset !== undefined) {
+      const anchor = clampOffset(cursorOffset, view.state.doc.length);
+      view.dispatch({
+        selection: { anchor },
+        scrollIntoView: true
+      });
+    }
+    view.focus();
+  }
+
   export function insertAtCursor(text: string) {
     if (!view) return;
     const { from, to } = view.state.selection.main;
@@ -499,6 +611,13 @@
       selection: { anchor: from + text.length }
     });
     view.focus();
+  }
+
+  export function clearDiagnostics() {
+    lintSeq += 1;
+    lastCommittedDiagnostics = [];
+    if (!view) return;
+    view.dispatch(setDiagnostics(view.state, []));
   }
 
   onDestroy(() => {

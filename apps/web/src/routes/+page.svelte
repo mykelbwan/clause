@@ -35,14 +35,18 @@
   import { decodeShareHash, encodeShareHash } from '$lib/permalink';
   import { DEFAULT_RPC_URL } from '$lib/rpc';
   import {
+    CUSTOM_PRESET_ID,
     addContractFile,
     addParamProfile,
+    buildEmptyCustomOpening,
+    buildNewContractSkeleton,
     createDefaultWorkspace,
     deleteContractFile,
     duplicateContractFile,
     exportWorkspaceBundle,
     importWorkspaceBundle,
     loadWorkspace,
+    parseParamDefsFromSource,
     persistWorkspace,
     renameContractFile,
     saveOpeningArtifact,
@@ -82,6 +86,31 @@
   let compiledOpeningHex = $state<string | null>(null);
   let compiledCodeId = $state<string | null>(null);
   let compiledSource = $state<string | null>(null);
+  let compileSuccessSeq = $state(0);
+  let editorFocusRequest = $state<{ seq: number; cursorOffset?: number } | null>(null);
+  let editorFocusSeq = 0;
+
+  function serializeParamsKey(p: Record<string, string | boolean>): string {
+    return JSON.stringify(
+      Object.keys(p)
+        .sort()
+        .map((k) => [k, p[k]])
+    );
+  }
+
+  function requestEditorFocus(cursorOffset?: number) {
+    editorFocusSeq += 1;
+    editorFocusRequest = { seq: editorFocusSeq, cursorOffset };
+  }
+
+  function clearCompileState() {
+    diagnostics = [];
+    verifyResult = null;
+    compiledAddress = null;
+    compiledOpeningHex = null;
+    compiledCodeId = null;
+    compiledSource = null;
+  }
 
   function saveWs(next: WorkspaceState) {
     workspace = next;
@@ -112,33 +141,74 @@
     });
   }
 
-  function handleSelectWorkspaceFile(fileId: string) {
+  function handleSelectWorkspaceFile(fileId: string, force = false) {
     const file = workspace.files.find((f) => f.id === fileId);
     if (!file) return;
-    const tpl = getTemplateById(file.presetId);
+    if (!force && !sharedSnapshotActive && fileId === workspace.activeFileId) {
+      activeTab = 'workbench';
+      mobileWorkspaceOpen = false;
+      requestEditorFocus();
+      return;
+    }
     const prof = workspace.profiles.find((p) => p.id === file.activeProfileId);
+    const custom = file.presetId === CUSTOM_PRESET_ID;
     sharedSnapshotActive = false;
     saveWs({ ...workspace, activeFileId: fileId });
-    selectedPresetId = tpl.id;
+
+    if (custom) {
+      const skeletonDefaults = buildNewContractSkeleton(file.name).defaultParams;
+      selectedPresetId = CUSTOM_PRESET_ID;
+      params = prof ? { ...prof.params } : { ...skeletonDefaults };
+      const emptyOpening = buildEmptyCustomOpening(params);
+      activeOpening = emptyOpening;
+      debuggerOpening = emptyOpening;
+      bugInjected = false;
+    } else {
+      const tpl = getTemplateById(file.presetId);
+      selectedPresetId = tpl.id;
+      params = prof ? { ...prof.params } : { ...tpl.defaultParams };
+      activeOpening = tpl.defaultOpening;
+      debuggerOpening = tpl.defaultOpening;
+      bugInjected = file.source === tpl.buggySource;
+    }
+
     source = file.source;
-    params = prof ? { ...prof.params } : { ...tpl.defaultParams };
-    activeOpening = tpl.defaultOpening;
-    debuggerOpening = tpl.defaultOpening;
     debuggerSourceLabel = file.name;
-    diagnostics = [];
-    verifyResult = null;
-    compiledSource = null;
-    bugInjected = file.source === tpl.buggySource;
+    clearCompileState();
+    auditOpen = false;
+    auditReport = null;
+    auditOpening = null;
+    activeTab = 'workbench';
     mobileWorkspaceOpen = false;
+    requestEditorFocus();
   }
 
   function handleNewWorkspaceFile(name: string) {
-    const cleanName = name.endsWith('.pruv') ? name : `${name}.pruv`;
-    const { workspace: next } = addContractFile(workspace, name, source, selectedPresetId, params);
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const cleanName = trimmed.endsWith('.pruv') ? trimmed : `${trimmed}.pruv`;
+    const skeleton = buildNewContractSkeleton(cleanName);
+    const { workspace: next } = addContractFile(
+      workspace,
+      cleanName,
+      skeleton.source,
+      CUSTOM_PRESET_ID,
+      skeleton.defaultParams
+    );
     sharedSnapshotActive = false;
+    selectedPresetId = CUSTOM_PRESET_ID;
+    source = skeleton.source;
+    params = { ...skeleton.defaultParams };
+    const emptyOpening = buildEmptyCustomOpening(skeleton.defaultParams);
+    activeOpening = emptyOpening;
+    debuggerOpening = emptyOpening;
     debuggerSourceLabel = cleanName;
+    clearCompileState();
+    bugInjected = false;
+    activeTab = 'workbench';
     saveWs(next);
     mobileWorkspaceOpen = false;
+    requestEditorFocus(skeleton.cursorOffset);
     showToast(`Created ${cleanName}`);
   }
 
@@ -183,7 +253,7 @@
       const imported = importWorkspaceBundle(rawJson);
       saveWs(imported);
       const active = imported.files.find((f) => f.id === imported.activeFileId) ?? imported.files[0]!;
-      handleSelectWorkspaceFile(active.id);
+      handleSelectWorkspaceFile(active.id, true);
       showToast(`Imported workspace (${imported.files.length} files)`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to import workspace bundle');
@@ -231,6 +301,7 @@
     }
   }
 
+  const isCustomFile = $derived(selectedPresetId === CUSTOM_PRESET_ID);
   const template = $derived(getTemplateById(selectedPresetId));
 
   const activeWorkspaceFile = $derived(
@@ -239,6 +310,7 @@
   const displayFilename = $derived(
     sharedSnapshotActive ? template.filename : (activeWorkspaceFile?.name ?? template.filename)
   );
+  const customFileLabel = $derived(isCustomFile ? `${displayFilename} — Custom` : null);
 
   const activeOpCount = $derived(countActiveInstructions(activeOpening.program));
 
@@ -313,12 +385,7 @@
 
     activeOpening = next.defaultOpening;
     debuggerOpening = next.defaultOpening;
-    diagnostics = [];
-    verifyResult = null;
-    compiledAddress = null;
-    compiledOpeningHex = null;
-    compiledCodeId = null;
-    compiledSource = null;
+    clearCompileState();
   }
 
   async function runCompileAndVerify() {
@@ -326,8 +393,10 @@
     compiling = true;
     diagnostics = [];
     const submittedSource = source;
+    const submittedParams = { ...params };
+    const submittedParamsKey = serializeParamsKey(submittedParams);
     try {
-      const compileRes = await compileContract(submittedSource, params);
+      const compileRes = await compileContract(submittedSource, submittedParams);
       apiMode = 'online';
       if (!compileRes.ok) {
         clearToast();
@@ -348,8 +417,12 @@
       compiledOpeningHex = compileRes.opening_hex ?? null;
       compiledCodeId = compileRes.code_id ?? null;
       compiledSource = submittedSource;
+      if (submittedSource === source && submittedParamsKey === serializeParamsKey(params)) {
+        diagnostics = [];
+        compileSuccessSeq += 1;
+      }
 
-      const verRes = await verifyContract(submittedSource, params);
+      const verRes = await verifyContract(submittedSource, submittedParams);
       verifyResult = verRes;
       if (verRes.ok && verRes.verdict === 'Verified') {
         showToast(`Verified by Z3 in ${verRes.durationMs}ms`);
@@ -369,6 +442,10 @@
   }
 
   async function toggleInjectBug() {
+    if (isCustomFile) {
+      showToast('Inject Bug is only available on built-in templates');
+      return;
+    }
     bugInjected = !bugInjected;
     source = bugInjected ? template.buggySource : template.source;
     if (apiMode === 'online') {
@@ -477,7 +554,7 @@
 
   const activeParamKinds = $derived.by(() => {
     const kinds: Record<string, 'u64' | 'address'> = {};
-    for (const def of template.paramDefs) {
+    for (const def of parseParamDefsFromSource(source, isCustomFile ? undefined : template.paramDefs)) {
       if (def.type === 'u64' || def.type === 'address') {
         kinds[def.name] = def.type;
       }
@@ -737,15 +814,27 @@
         sharedSnapshotActive = false;
         const activeFile = loadedWs.files.find((f) => f.id === loadedWs.activeFileId) ?? loadedWs.files[0];
         if (activeFile) {
-          const tpl = getTemplateById(activeFile.presetId);
           const prof = loadedWs.profiles.find((p) => p.id === activeFile.activeProfileId);
-          selectedPresetId = tpl.id;
-          source = activeFile.source;
-          params = prof ? { ...prof.params } : { ...tpl.defaultParams };
-          activeOpening = tpl.defaultOpening;
-          debuggerOpening = tpl.defaultOpening;
-          debuggerSourceLabel = activeFile.name;
-          bugInjected = activeFile.source === tpl.buggySource;
+          if (activeFile.presetId === CUSTOM_PRESET_ID) {
+            const skeletonDefaults = buildNewContractSkeleton(activeFile.name).defaultParams;
+            selectedPresetId = CUSTOM_PRESET_ID;
+            source = activeFile.source;
+            params = prof ? { ...prof.params } : { ...skeletonDefaults };
+            const emptyOpening = buildEmptyCustomOpening(params);
+            activeOpening = emptyOpening;
+            debuggerOpening = emptyOpening;
+            debuggerSourceLabel = activeFile.name;
+            bugInjected = false;
+          } else {
+            const tpl = getTemplateById(activeFile.presetId);
+            selectedPresetId = tpl.id;
+            source = activeFile.source;
+            params = prof ? { ...prof.params } : { ...tpl.defaultParams };
+            activeOpening = tpl.defaultOpening;
+            debuggerOpening = tpl.defaultOpening;
+            debuggerSourceLabel = activeFile.name;
+            bugInjected = activeFile.source === tpl.buggySource;
+          }
         }
       }
 
@@ -770,6 +859,7 @@
 <div class="flex flex-col h-[100dvh] w-full max-w-full overflow-hidden bg-obsidian text-[#F3F4F6]">
   <TopBar
     {selectedPresetId}
+    {customFileLabel}
     opCount={activeOpCount}
     {stateUsed}
     {scratchUsed}
@@ -787,7 +877,7 @@
     onopenai={toggleAiDrawer}
     ontryattack={() => {
       debuggerOpening = activeOpening;
-      debuggerSourceLabel = template.filename;
+      debuggerSourceLabel = displayFilename;
       activeTab = 'debugger';
     }}
   />
@@ -820,7 +910,7 @@
             ondeletefile={(fileId) => {
               const next = deleteContractFile(workspace, fileId);
               saveWs(next);
-              handleSelectWorkspaceFile(next.activeFileId);
+              handleSelectWorkspaceFile(next.activeFileId, true);
             }}
             onselectprofile={handleSelectProfile}
             onnewprofile={(name) => saveWs(addParamProfile(workspace, workspace.activeFileId, name, params))}
@@ -846,8 +936,11 @@
           <Workbench
             {template}
             filename={displayFilename}
+            fileKey={sharedSnapshotActive ? `snapshot:${selectedPresetId}` : workspace.activeFileId}
+            {isCustomFile}
+            focusRequest={editorFocusRequest}
             sharedSnapshot={sharedSnapshotActive}
-            referenceSource={compiledSource ?? template.source}
+            referenceSource={compiledSource ?? (isCustomFile ? undefined : template.source)}
             {source}
             {params}
             instructions={activeOpening.program as Instruction[]}
@@ -858,9 +951,10 @@
             {compiling}
             {compiledAddress}
             {compiledOpeningHex}
+            {compileSuccessSeq}
             onsourcechange={(next) => {
               source = next;
-              bugInjected = next === template.buggySource;
+              bugInjected = !isCustomFile && next === template.buggySource;
               syncActiveFileSource(next);
             }}
             onparamchange={(name, value) => {
@@ -870,12 +964,15 @@
             ontogglebug={toggleInjectBug}
             onopenindebugger={() => {
               debuggerOpening = activeOpening;
-              debuggerSourceLabel = template.filename;
+              debuggerSourceLabel = displayFilename;
               activeTab = 'debugger';
             }}
             onsendtodecompiler={sendToDecompiler}
-            onrunaudit={() => openSecurityAudit(activeOpening, template.filename)}
+            onrunaudit={() => openSecurityAudit(activeOpening, displayFilename)}
             onaskai={openAiWithContext}
+            oncleardiagnostics={() => {
+              diagnostics = [];
+            }}
             oncompile={runCompileAndVerify}
           />
         </div>
