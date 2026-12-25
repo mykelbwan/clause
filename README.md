@@ -32,7 +32,7 @@ Tab 4 (`Export & Node`) displays `code_id` (program hash) alongside the Poseidon
 
 Clause includes an optional BYOK AI assistant behind the top-bar `AI` button. It is lazy-loaded on demand (`0` initial bundle preload) and talks directly from the browser to OpenRouter, OpenAI, Anthropic, Google Gemini, or a Custom / Local Ollama endpoint with no server-side key storage.
 
-Remember key is off by default, keeping keys in session memory only unless you opt in. Secrets are redacted from diagnostics and logs, and AI keys and settings are excluded from `#s=z.…` share URLs. Available models are fetched dynamically using your API key (or local Ollama `/v1/models` and `/api/tags`), with a manual model ID fallback.
+Remember key is off by default, keeping keys in session memory only unless you opt in.
 
 You can use the assistant to draft or edit `.pruv` contracts, fix compiler or Z3 counterexamples, audit ABI 3 traps, or explain decoded 699-byte `NOIDOBJ3` openings. Every proposed code or parameter edit is checked against `pruv` and Z3 (with up to 2 auto-repair passes) and shown as a reviewable diff with Apply Diff and Revert controls. It never overwrites the editor silently.
 
@@ -131,20 +131,20 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787) in your browser (not `http:/
 
 ## Environment variables
 
-| Variable | Package | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `PRUV_BIN` | `apps/api` | `pruv` (checks `~/.local/bin`, `~/.cargo/bin`; Docker: `/usr/local/bin/pruv`) | Path to compiled `pruv` binary |
-| `Z3_BIN` | `apps/api` | `z3` (checks `~/.local/bin`, `~/.cargo/bin`; Docker: `/usr/bin/z3`) | Path to `z3` SMT solver binary |
-| `CLAUSE_ENCODER_BIN` | `apps/api` | `clause-encoder` (checks `tools/clause-encoder/target/{release,debug}`, `~/.local/bin`; Docker: `/usr/local/bin/clause-encoder`) | Path to `clause-encoder` Rust binary |
-| `PORT` | `apps/api` | `8787` | API listen port |
-| `HOST` | `apps/api` | `0.0.0.0` | API bind address |
-| `CLAUSE_STATIC_DIR` | `apps/api` | `""` (disabled; Docker: `/app/apps/web/build`) | Optional path to built SvelteKit static assets |
-| `CLAUSE_CORS_ORIGIN` | `apps/api` | `*` | Comma-separated origin allowlist for split deployments |
-| `CLAUSE_MAX_CONCURRENT_JOBS` | `apps/api` | `2` | Maximum concurrent compiler/encoder/verifier jobs |
-| `CLAUSE_MAX_Z3_JOBS` | `apps/api` | `1` | Maximum concurrent Z3 solver processes (capped at `CLAUSE_MAX_CONCURRENT_JOBS`) |
-| `CLAUSE_ENABLE_LOCAL_RPC_PROXY` | `apps/api` | unset (disabled) | Set to `1` to enable loopback-only `POST /api/rpc-proxy` |
-| `VITE_API_URL` | `apps/web` | `""` (same-origin `/api`) | Optional explicit API origin for static builds (`VITE_API_BASE_URL` also accepted) |
-| `VITE_API_PROXY_TARGET` | `apps/web` | `http://127.0.0.1:8787` | Dev/preview proxy target for `/api` |
+| Variable                        | Package    | Default                                                                                                                          | Description                                                                        |
+| :------------------------------ | :--------- | :------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- |
+| `PRUV_BIN`                      | `apps/api` | `pruv` (checks `~/.local/bin`, `~/.cargo/bin`; Docker: `/usr/local/bin/pruv`)                                                    | Path to compiled `pruv` binary                                                     |
+| `Z3_BIN`                        | `apps/api` | `z3` (checks `~/.local/bin`, `~/.cargo/bin`; Docker: `/usr/bin/z3`)                                                              | Path to `z3` SMT solver binary                                                     |
+| `CLAUSE_ENCODER_BIN`            | `apps/api` | `clause-encoder` (checks `tools/clause-encoder/target/{release,debug}`, `~/.local/bin`; Docker: `/usr/local/bin/clause-encoder`) | Path to `clause-encoder` Rust binary                                               |
+| `PORT`                          | `apps/api` | `8787`                                                                                                                           | API listen port                                                                    |
+| `HOST`                          | `apps/api` | `0.0.0.0`                                                                                                                        | API bind address                                                                   |
+| `CLAUSE_STATIC_DIR`             | `apps/api` | `""` (disabled; Docker: `/app/apps/web/build`)                                                                                   | Optional path to built SvelteKit static assets                                     |
+| `CLAUSE_CORS_ORIGIN`            | `apps/api` | `*`                                                                                                                              | Comma-separated origin allowlist for split deployments                             |
+| `CLAUSE_MAX_CONCURRENT_JOBS`    | `apps/api` | `2`                                                                                                                              | Maximum concurrent compiler/encoder/verifier jobs                                  |
+| `CLAUSE_MAX_Z3_JOBS`            | `apps/api` | `1`                                                                                                                              | Maximum concurrent Z3 solver processes (capped at `CLAUSE_MAX_CONCURRENT_JOBS`)    |
+| `CLAUSE_ENABLE_LOCAL_RPC_PROXY` | `apps/api` | unset (disabled)                                                                                                                 | Set to `1` to enable loopback-only `POST /api/rpc-proxy`                           |
+| `VITE_API_URL`                  | `apps/web` | `""` (same-origin `/api`)                                                                                                        | Optional explicit API origin for static builds (`VITE_API_BASE_URL` also accepted) |
+| `VITE_API_PROXY_TARGET`         | `apps/web` | `http://127.0.0.1:8787`                                                                                                          | Dev/preview proxy target for `/api`                                                |
 
 ## Verification commands
 
@@ -155,10 +155,10 @@ pnpm -r build
 pnpm --filter @clause/web test:e2e
 ```
 
-| Suite | Command | Coverage |
-| :--- | :--- | :--- |
-| `@clause/abi3` unit tests | `pnpm --filter @clause/abi3 test` | `63` tests (`7` files) |
-| `@clause/api` unit tests | `pnpm --filter @clause/api test` | `18` tests (`3` files) |
-| `@clause/web` unit tests | `pnpm --filter @clause/web test` | `120` tests (`11` files) |
-| Total unit tests | `pnpm -r test` | `201` tests (`21` files) |
-| Playwright E2E tests | `pnpm --filter @clause/web test:e2e` | `25` tests (`6` AI + `19` IDE/workbench) |
+| Suite                     | Command                              | Coverage                                 |
+| :------------------------ | :----------------------------------- | :--------------------------------------- |
+| `@clause/abi3` unit tests | `pnpm --filter @clause/abi3 test`    | `63` tests (`7` files)                   |
+| `@clause/api` unit tests  | `pnpm --filter @clause/api test`     | `18` tests (`3` files)                   |
+| `@clause/web` unit tests  | `pnpm --filter @clause/web test`     | `120` tests (`11` files)                 |
+| Total unit tests          | `pnpm -r test`                       | `201` tests (`21` files)                 |
+| Playwright E2E tests      | `pnpm --filter @clause/web test:e2e` | `25` tests (`6` AI + `19` IDE/workbench) |
